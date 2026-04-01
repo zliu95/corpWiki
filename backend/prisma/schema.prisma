@@ -1,0 +1,643 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// Draft notes:
+/// 1. `TrustedDocumentFragment.embedding` uses `Unsupported("vector(1536)")`.
+///    The `pgvector` extension and ANN index should be created in a raw SQL migration.
+/// 2. "Only one approved paragraph version per block" should be enforced with a partial
+///    unique index in raw SQL migration:
+///    `create unique index ... where status = 'approved'`.
+/// 3. Title uniqueness under the same Entry parent remains an application-level invariant.
+
+enum UserRole {
+  VIEWER @map("viewer")
+  EDITOR @map("editor")
+
+  @@map("user_role")
+}
+
+enum UserStatus {
+  ACTIVE   @map("active")
+  DISABLED @map("disabled")
+
+  @@map("user_status")
+}
+
+enum BookStatus {
+  ACTIVE   @map("active")
+  ARCHIVED @map("archived")
+
+  @@map("book_status")
+}
+
+enum EntryStatus {
+  ACTIVE   @map("active")
+  ARCHIVED @map("archived")
+  DELETED  @map("deleted")
+
+  @@map("entry_status")
+}
+
+enum EntryType {
+  FOLDER  @map("folder")
+  SECTION @map("section")
+  ENTRY   @map("entry")
+
+  @@map("entry_type")
+}
+
+enum RevisionStatus {
+  DRAFT          @map("draft")
+  PENDING_REVIEW @map("pending_review")
+  APPROVED       @map("approved")
+  ARCHIVED       @map("archived")
+  REJECTED       @map("rejected")
+
+  @@map("revision_status")
+}
+
+enum ParagraphBlockType {
+  CONTENT   @map("content")
+  IMAGE     @map("image")
+  AUDIO     @map("audio")
+  VIDEO     @map("video")
+  PARAGRAPH @map("paragraph")
+  NOTE      @map("note")
+  QUOTE     @map("quote")
+  WARNING   @map("warning")
+
+  @@map("paragraph_block_type")
+}
+
+enum ParagraphBlockStatus {
+  ACTIVE   @map("active")
+  ARCHIVED @map("archived")
+  DELETED  @map("deleted")
+
+  @@map("paragraph_block_status")
+}
+
+enum ParagraphChangeType {
+  INSERT  @map("insert")
+  REWRITE @map("rewrite")
+  REORDER @map("reorder")
+
+  @@map("paragraph_change_type")
+}
+
+enum SourceAssetType {
+  PDF   @map("pdf")
+  DOC   @map("doc")
+  DOCX  @map("docx")
+  TXT   @map("txt")
+  WEB   @map("web")
+  IMAGE @map("image")
+  AUDIO @map("audio")
+  VIDEO @map("video")
+
+  @@map("source_asset_type")
+}
+
+enum SourceAssetStatus {
+  UPLOADED  @map("uploaded")
+  PROCESSED @map("processed")
+  FAILED    @map("failed")
+  DISABLED  @map("disabled")
+
+  @@map("source_asset_status")
+}
+
+enum TrustedDocumentType {
+  PDF          @map("pdf")
+  DOC          @map("doc")
+  DOCX         @map("docx")
+  TXT          @map("txt")
+  WEB_SNAPSHOT @map("web_snapshot")
+  OCR_TEXT     @map("ocr_text")
+  TRANSCRIPT   @map("transcript")
+
+  @@map("trusted_document_type")
+}
+
+enum TrustedDocumentStatus {
+  DRAFT          @map("draft")
+  PENDING_REVIEW @map("pending_review")
+  APPROVED       @map("approved")
+  DISABLED       @map("disabled")
+
+  @@map("trusted_document_status")
+}
+
+enum FragmentType {
+  TEXT       @map("text")
+  TABLE      @map("table")
+  DIAGRAM    @map("diagram")
+  TRANSCRIPT @map("transcript")
+
+  @@map("fragment_type")
+}
+
+enum EvidenceBindingType {
+  INHERITED @map("inherited")
+  NEW       @map("new")
+  MIXED     @map("mixed")
+
+  @@map("evidence_binding_type")
+}
+
+enum JobStatus {
+  PENDING   @map("pending")
+  RUNNING   @map("running")
+  COMPLETED @map("completed")
+  FAILED    @map("failed")
+  CANCELLED @map("cancelled")
+
+  @@map("job_status")
+}
+
+enum ReviewTargetType {
+  ENTRY_TITLE_REVISION @map("entry_title_revision")
+  PARAGRAPH_VERSION    @map("paragraph_version")
+  TRUSTED_DOCUMENT     @map("trusted_document")
+
+  @@map("review_target_type")
+}
+
+enum ReviewTaskStatus {
+  PENDING  @map("pending")
+  APPROVED @map("approved")
+  REJECTED @map("rejected")
+
+  @@map("review_task_status")
+}
+
+enum ReviewDecision {
+  APPROVE @map("approve")
+  REJECT  @map("reject")
+
+  @@map("review_decision")
+}
+
+enum JobRunType {
+  ANALYSIS       @map("analysis")
+  REWRITE        @map("rewrite")
+  SNAPSHOT_FETCH @map("snapshot_fetch")
+
+  @@map("job_run_type")
+}
+
+model User {
+  id          String     @id @default(uuid()) @db.Uuid
+  email       String     @unique @db.VarChar(255)
+  displayName String     @map("display_name") @db.VarChar(100)
+  role        UserRole   @default(VIEWER)
+  status      UserStatus @default(ACTIVE)
+  createdAt   DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  booksCreated                        Book[]                      @relation("BookCreatedBy")
+  entriesCreated                      Entry[]                     @relation("EntryCreatedBy")
+  entryTitleRevisionsCreated          EntryTitleRevision[]        @relation("EntryTitleRevisionCreatedBy")
+  entryTitleRevisionsReviewed         EntryTitleRevision[]        @relation("EntryTitleRevisionReviewedBy")
+  paragraphBlocksCreated              ParagraphBlock[]            @relation("ParagraphBlockCreatedBy")
+  paragraphVersionsCreated            ParagraphVersion[]          @relation("ParagraphVersionCreatedBy")
+  paragraphVersionsReviewed           ParagraphVersion[]          @relation("ParagraphVersionReviewedBy")
+  sourceAssetsUploaded                SourceAsset[]               @relation("SourceAssetUploadedBy")
+  trustedDocumentsCreated             TrustedDocument[]           @relation("TrustedDocumentCreatedBy")
+  trustedDocumentsApproved            TrustedDocument[]           @relation("TrustedDocumentApprovedBy")
+  trustedDocumentsDisabled            TrustedDocument[]           @relation("TrustedDocumentDisabledBy")
+  bookTrustedDocumentsLinked          BookTrustedDocument[]       @relation("BookTrustedDocumentLinkedBy")
+  evidenceSetsCreated                 EvidenceSet[]               @relation("EvidenceSetCreatedBy")
+  analysisJobsTriggered               AnalysisJob[]               @relation("AnalysisJobTriggeredBy")
+  artifactInterpretationJobsTriggered ArtifactInterpretationJob[] @relation("ArtifactInterpretationJobTriggeredBy")
+  rewriteJobsTriggered                RewriteJob[]                @relation("RewriteJobTriggeredBy")
+  reviewTasksCreated                  ReviewTask[]                @relation("ReviewTaskCreatedBy")
+  reviewTasksReviewed                 ReviewTask[]                @relation("ReviewTaskReviewer")
+  auditLogsAuthored                   AuditLog[]                  @relation("AuditLogActor")
+
+  @@index([role])
+  @@map("users")
+}
+
+model AppSetting {
+  key       String   @id @db.VarChar(120)
+  value     Json
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("app_settings")
+}
+
+model Book {
+  id                      String     @id @default(uuid()) @db.Uuid
+  name                    String     @db.VarChar(255)
+  description             String?
+  status                  BookStatus @default(ACTIVE)
+  publishToReader         Boolean    @default(false) @map("publish_to_reader")
+  publishAsKnowledgeBase  Boolean    @default(false) @map("publish_as_knowledge_base")
+  createdById             String     @map("created_by") @db.Uuid
+  createdAt               DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  createdBy            User                  @relation("BookCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  entries              Entry[]
+  trustedDocumentLinks BookTrustedDocument[]
+  rewriteJobs          RewriteJob[]
+  reviewTasks          ReviewTask[]
+
+  @@index([createdById])
+  @@index([status])
+  @@map("books")
+}
+
+model Entry {
+  id                            String      @id @default(uuid()) @db.Uuid
+  bookId                        String      @map("book_id") @db.Uuid
+  parentEntryId                 String?     @map("parent_entry_id") @db.Uuid
+  entryType                     EntryType   @default(ENTRY) @map("entry_type")
+  content                       String?
+  orderIndex                    Int         @default(0) @map("order_index")
+  slug                          String?     @db.VarChar(255)
+  status                        EntryStatus @default(ACTIVE)
+  latestApprovedTitleRevisionId String?     @map("latest_approved_title_revision_id") @db.Uuid
+  createdById                   String      @map("created_by") @db.Uuid
+  createdAt                     DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                     DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  book                        Book                 @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  parentEntry                 Entry?               @relation("EntryTree", fields: [parentEntryId], references: [id], onDelete: SetNull)
+  childEntries                Entry[]              @relation("EntryTree")
+  createdBy                   User                 @relation("EntryCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  titleRevisions              EntryTitleRevision[] @relation("EntryTitleRevisions")
+  latestApprovedTitleRevision EntryTitleRevision?  @relation("EntryLatestApprovedTitleRevision", fields: [latestApprovedTitleRevisionId], references: [id], onDelete: SetNull)
+  paragraphBlocks             ParagraphBlock[]
+
+  @@unique([bookId, slug])
+  @@index([bookId])
+  @@index([bookId, parentEntryId, orderIndex])
+  @@index([entryType])
+  @@index([latestApprovedTitleRevisionId])
+  @@map("entries")
+}
+
+model EntryTitleRevision {
+  id                 String         @id @default(uuid()) @db.Uuid
+  entryId            String         @map("entry_id") @db.Uuid
+  title              String         @db.VarChar(255)
+  status             RevisionStatus @default(DRAFT)
+  reviewComment      String?        @map("review_comment")
+  createdById        String         @map("created_by") @db.Uuid
+  reviewedById       String?        @map("reviewed_by") @db.Uuid
+  sourceRewriteJobId String?        @map("source_rewrite_job_id") @db.Uuid
+  createdAt          DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  reviewedAt         DateTime?      @map("reviewed_at") @db.Timestamptz(6)
+  archivedAt         DateTime?      @map("archived_at") @db.Timestamptz(6)
+
+  entry            Entry       @relation("EntryTitleRevisions", fields: [entryId], references: [id], onDelete: Cascade)
+  createdBy        User        @relation("EntryTitleRevisionCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  reviewedBy       User?       @relation("EntryTitleRevisionReviewedBy", fields: [reviewedById], references: [id], onDelete: SetNull)
+  sourceRewriteJob RewriteJob? @relation("RewriteJobEntryTitleRevisions", fields: [sourceRewriteJobId], references: [id], onDelete: SetNull)
+  latestForEntries Entry[]     @relation("EntryLatestApprovedTitleRevision")
+
+  @@index([entryId, status, createdAt])
+  @@index([sourceRewriteJobId])
+  @@map("entry_title_revisions")
+}
+
+model ParagraphBlock {
+  id                      String               @id @default(uuid()) @db.Uuid
+  entryId                 String               @map("entry_id") @db.Uuid
+  blockType               ParagraphBlockType   @default(PARAGRAPH) @map("block_type")
+  status                  ParagraphBlockStatus @default(ACTIVE)
+  orderIndex              Int                  @map("order_index")
+  latestApprovedVersionId String?              @map("latest_approved_version_id") @db.Uuid
+  createdById             String               @map("created_by") @db.Uuid
+  createdAt               DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  entry                 Entry              @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  createdBy             User               @relation("ParagraphBlockCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  latestApprovedVersion ParagraphVersion?  @relation("ParagraphBlockLatestApprovedVersion", fields: [latestApprovedVersionId], references: [id], onDelete: SetNull)
+  versions              ParagraphVersion[] @relation("ParagraphBlockVersions")
+
+  @@index([entryId, orderIndex])
+  @@index([latestApprovedVersionId])
+  @@map("paragraph_blocks")
+}
+
+model ParagraphVersion {
+  id                 String              @id @default(uuid()) @db.Uuid
+  paragraphBlockId   String              @map("paragraph_block_id") @db.Uuid
+  content            String
+  status             RevisionStatus      @default(DRAFT)
+  changeType         ParagraphChangeType @map("change_type")
+  reviewComment      String?             @map("review_comment")
+  createdById        String              @map("created_by") @db.Uuid
+  reviewedById       String?             @map("reviewed_by") @db.Uuid
+  sourceRewriteJobId String?             @map("source_rewrite_job_id") @db.Uuid
+  previousVersionId  String?             @map("previous_version_id") @db.Uuid
+  createdAt          DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  reviewedAt         DateTime?           @map("reviewed_at") @db.Timestamptz(6)
+  archivedAt         DateTime?           @map("archived_at") @db.Timestamptz(6)
+
+  paragraphBlock   ParagraphBlock             @relation("ParagraphBlockVersions", fields: [paragraphBlockId], references: [id], onDelete: Cascade)
+  createdBy        User                       @relation("ParagraphVersionCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  reviewedBy       User?                      @relation("ParagraphVersionReviewedBy", fields: [reviewedById], references: [id], onDelete: SetNull)
+  sourceRewriteJob RewriteJob?                @relation("RewriteJobParagraphVersions", fields: [sourceRewriteJobId], references: [id], onDelete: SetNull)
+  previousVersion  ParagraphVersion?          @relation("ParagraphVersionHistory", fields: [previousVersionId], references: [id], onDelete: SetNull)
+  nextVersions     ParagraphVersion[]         @relation("ParagraphVersionHistory")
+  latestForBlocks  ParagraphBlock[]           @relation("ParagraphBlockLatestApprovedVersion")
+  evidenceBindings ParagraphEvidenceBinding[]
+
+  @@index([paragraphBlockId, status, createdAt])
+  @@index([sourceRewriteJobId])
+  @@index([previousVersionId])
+  @@map("paragraph_versions")
+}
+
+model SourceAsset {
+  id               String            @id @default(uuid()) @db.Uuid
+  assetType        SourceAssetType   @map("asset_type")
+  originUri        String?           @map("origin_uri")
+  filePath         String?           @map("file_path")
+  originalFilename String?           @map("original_filename") @db.VarChar(255)
+  mimeType         String?           @map("mime_type") @db.VarChar(128)
+  checksum         String?           @db.VarChar(128)
+  status           SourceAssetStatus @default(UPLOADED)
+  uploadedById     String            @map("uploaded_by") @db.Uuid
+  createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  uploadedBy       User              @relation("SourceAssetUploadedBy", fields: [uploadedById], references: [id], onDelete: Restrict)
+  trustedDocuments TrustedDocument[]
+
+  @@index([checksum])
+  @@index([assetType, status])
+  @@map("source_assets")
+}
+
+model TrustedDocument {
+  id                      String                @id @default(uuid()) @db.Uuid
+  sourceAssetId           String                @map("source_asset_id") @db.Uuid
+  documentType            TrustedDocumentType   @map("document_type")
+  title                   String                @db.VarChar(255)
+  contentText             String?               @map("content_text")
+  normalizedFormat        String?               @map("normalized_format") @db.VarChar(64)
+  normalizedContent       String?               @map("normalized_content")
+  normalizedArtifactsJson Json?                 @map("normalized_artifacts_json")
+  normalizationVersion    String?               @map("normalization_version") @db.VarChar(64)
+  status                  TrustedDocumentStatus @default(DRAFT)
+  isActive                Boolean               @default(false) @map("is_active")
+  approvedById            String?               @map("approved_by") @db.Uuid
+  approvedAt              DateTime?             @map("approved_at") @db.Timestamptz(6)
+  disabledById            String?               @map("disabled_by") @db.Uuid
+  disabledAt              DateTime?             @map("disabled_at") @db.Timestamptz(6)
+  createdById             String                @map("created_by") @db.Uuid
+  createdAt               DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  sourceAsset                SourceAsset                 @relation(fields: [sourceAssetId], references: [id], onDelete: Restrict)
+  approvedBy                 User?                       @relation("TrustedDocumentApprovedBy", fields: [approvedById], references: [id], onDelete: SetNull)
+  disabledBy                 User?                       @relation("TrustedDocumentDisabledBy", fields: [disabledById], references: [id], onDelete: SetNull)
+  createdBy                  User                        @relation("TrustedDocumentCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  fragments                  TrustedDocumentFragment[]
+  artifacts                  TrustedDocumentArtifact[]
+  bookLinks                  BookTrustedDocument[]
+  artifactInterpretationJobs ArtifactInterpretationJob[]
+
+  @@index([sourceAssetId])
+  @@map("trusted_documents")
+}
+
+model TrustedDocumentFragment {
+  id                String                       @id @default(uuid()) @db.Uuid
+  trustedDocumentId String                       @map("trusted_document_id") @db.Uuid
+  fragmentType      FragmentType                 @default(TEXT) @map("fragment_type")
+  sequenceIndex     Int                          @default(0) @map("sequence_index")
+  content           String
+  summary           String?
+  headingPath       Json?                        @map("heading_path")
+  locatorRef        String?                      @map("locator_ref") @db.VarChar(255)
+  artifactRefs      Json?                        @map("artifact_refs")
+  locator           Json
+  tokenCount        Int?                         @map("token_count")
+  embedding         Unsupported("vector(1536)")?
+  createdAt         DateTime                     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime                     @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  trustedDocument TrustedDocument       @relation(fields: [trustedDocumentId], references: [id], onDelete: Cascade)
+  evidenceLinks   EvidenceSetFragment[]
+
+  @@index([trustedDocumentId])
+  @@index([trustedDocumentId, sequenceIndex])
+  @@map("trusted_document_fragments")
+}
+
+model TrustedDocumentArtifact {
+  id                   String    @id @default(uuid()) @db.Uuid
+  trustedDocumentId    String    @map("trusted_document_id") @db.Uuid
+  artifactKey          String    @map("artifact_key") @db.VarChar(128)
+  artifactType         String    @map("artifact_type") @db.VarChar(32)
+  uri                  String
+  description          String?
+  metadataJson         Json?     @map("metadata_json")
+  interpretationStatus JobStatus @default(PENDING) @map("interpretation_status")
+  interpretationText   String?   @map("interpretation_text")
+  interpretationJson   Json?     @map("interpretation_json")
+  interpretedAt        DateTime? @map("interpreted_at") @db.Timestamptz(6)
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  trustedDocument    TrustedDocument             @relation(fields: [trustedDocumentId], references: [id], onDelete: Cascade)
+  interpretationJobs ArtifactInterpretationJob[]
+
+  @@unique([trustedDocumentId, artifactKey])
+  @@index([trustedDocumentId, interpretationStatus])
+  @@map("trusted_document_artifacts")
+}
+
+model EvidenceSet {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String?  @db.VarChar(255)
+  explanation String?
+  confidence  Decimal? @db.Decimal(5, 4)
+  createdById String   @map("created_by") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  createdBy         User                       @relation("EvidenceSetCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  fragments         EvidenceSetFragment[]
+  paragraphBindings ParagraphEvidenceBinding[]
+
+  @@index([createdAt])
+  @@map("evidence_sets")
+}
+
+model EvidenceSetFragment {
+  id                        String   @id @default(uuid()) @db.Uuid
+  evidenceSetId             String   @map("evidence_set_id") @db.Uuid
+  trustedDocumentFragmentId String   @map("trusted_document_fragment_id") @db.Uuid
+  orderIndex                Int      @default(0) @map("order_index")
+  createdAt                 DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  evidenceSet             EvidenceSet             @relation(fields: [evidenceSetId], references: [id], onDelete: Cascade)
+  trustedDocumentFragment TrustedDocumentFragment @relation(fields: [trustedDocumentFragmentId], references: [id], onDelete: Restrict)
+
+  @@unique([evidenceSetId, trustedDocumentFragmentId])
+  @@index([trustedDocumentFragmentId])
+  @@map("evidence_set_fragments")
+}
+
+model ParagraphEvidenceBinding {
+  id                 String              @id @default(uuid()) @db.Uuid
+  paragraphVersionId String              @map("paragraph_version_id") @db.Uuid
+  evidenceSetId      String              @map("evidence_set_id") @db.Uuid
+  bindingType        EvidenceBindingType @default(NEW) @map("binding_type")
+  createdAt          DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  paragraphVersion ParagraphVersion @relation(fields: [paragraphVersionId], references: [id], onDelete: Cascade)
+  evidenceSet      EvidenceSet      @relation(fields: [evidenceSetId], references: [id], onDelete: Restrict)
+
+  @@unique([paragraphVersionId, evidenceSetId])
+  @@index([evidenceSetId])
+  @@map("paragraph_evidence_bindings")
+}
+
+model AnalysisJob {
+  id            String    @id @default(uuid()) @db.Uuid
+  status        JobStatus @default(PENDING)
+  error         String?
+  payload       Json?
+  triggeredById String    @map("triggered_by") @db.Uuid
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  startedAt     DateTime? @map("started_at") @db.Timestamptz(6)
+  finishedAt    DateTime? @map("finished_at") @db.Timestamptz(6)
+
+  triggeredBy User @relation("AnalysisJobTriggeredBy", fields: [triggeredById], references: [id], onDelete: Restrict)
+
+  @@index([status, createdAt])
+  @@map("analysis_jobs")
+}
+
+model ArtifactInterpretationJob {
+  id                String    @id @default(uuid()) @db.Uuid
+  trustedDocumentId String    @map("trusted_document_id") @db.Uuid
+  artifactId        String    @map("artifact_id") @db.Uuid
+  status            JobStatus @default(PENDING)
+  error             String?
+  payload           Json?
+  triggeredById     String    @map("triggered_by") @db.Uuid
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  startedAt         DateTime? @map("started_at") @db.Timestamptz(6)
+  finishedAt        DateTime? @map("finished_at") @db.Timestamptz(6)
+
+  trustedDocument TrustedDocument         @relation(fields: [trustedDocumentId], references: [id], onDelete: Cascade)
+  artifact        TrustedDocumentArtifact @relation(fields: [artifactId], references: [id], onDelete: Cascade)
+  triggeredBy     User                    @relation("ArtifactInterpretationJobTriggeredBy", fields: [triggeredById], references: [id], onDelete: Restrict)
+
+  @@index([status, createdAt])
+  @@index([trustedDocumentId, status, createdAt])
+  @@index([artifactId, createdAt])
+  @@map("artifact_interpretation_jobs")
+}
+
+model RewriteJob {
+  id            String    @id @default(uuid()) @db.Uuid
+  bookId        String    @map("book_id") @db.Uuid
+  scope         Json?
+  status        JobStatus @default(PENDING)
+  error         String?
+  payload       Json?
+  triggeredById String    @map("triggered_by") @db.Uuid
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  startedAt     DateTime? @map("started_at") @db.Timestamptz(6)
+  finishedAt    DateTime? @map("finished_at") @db.Timestamptz(6)
+
+  book                Book                 @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  triggeredBy         User                 @relation("RewriteJobTriggeredBy", fields: [triggeredById], references: [id], onDelete: Restrict)
+  entryTitleRevisions EntryTitleRevision[] @relation("RewriteJobEntryTitleRevisions")
+  paragraphVersions   ParagraphVersion[]   @relation("RewriteJobParagraphVersions")
+  reviewTasks         ReviewTask[]         @relation("RewriteJobReviewTasks")
+
+  @@index([bookId, status, createdAt])
+  @@map("rewrite_jobs")
+}
+
+model ReviewTask {
+  id                 String           @id @default(uuid()) @db.Uuid
+  bookId             String?          @map("book_id") @db.Uuid
+  targetType         ReviewTargetType @map("target_type")
+  targetId           String           @map("target_id") @db.Uuid
+  status             ReviewTaskStatus @default(PENDING)
+  decision           ReviewDecision?
+  comment            String?
+  reviewerId         String?          @map("reviewer_id") @db.Uuid
+  createdById        String           @map("created_by") @db.Uuid
+  sourceRewriteJobId String?          @map("source_rewrite_job_id") @db.Uuid
+  createdAt          DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  reviewedAt         DateTime?        @map("reviewed_at") @db.Timestamptz(6)
+
+  book             Book?       @relation(fields: [bookId], references: [id], onDelete: SetNull)
+  reviewer         User?       @relation("ReviewTaskReviewer", fields: [reviewerId], references: [id], onDelete: SetNull)
+  createdBy        User        @relation("ReviewTaskCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  sourceRewriteJob RewriteJob? @relation("RewriteJobReviewTasks", fields: [sourceRewriteJobId], references: [id], onDelete: SetNull)
+
+  @@index([bookId, status, createdAt])
+  @@index([targetType, targetId])
+  @@index([sourceRewriteJobId])
+  @@map("review_tasks")
+}
+
+model BookTrustedDocument {
+  id                String   @id @default(uuid()) @db.Uuid
+  bookId            String   @map("book_id") @db.Uuid
+  trustedDocumentId String   @map("trusted_document_id") @db.Uuid
+  linkedById        String?  @map("linked_by") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  book            Book            @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  trustedDocument TrustedDocument @relation(fields: [trustedDocumentId], references: [id], onDelete: Cascade)
+  linkedBy        User?           @relation("BookTrustedDocumentLinkedBy", fields: [linkedById], references: [id], onDelete: SetNull)
+
+  @@unique([bookId, trustedDocumentId])
+  @@index([trustedDocumentId])
+  @@index([bookId, createdAt])
+  @@map("book_trusted_documents")
+}
+
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  actorId    String?  @map("actor_id") @db.Uuid
+  action     String   @db.VarChar(64)
+  targetType String   @map("target_type") @db.VarChar(32)
+  targetId   String   @map("target_id") @db.Uuid
+  payload    Json?
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  actor User? @relation("AuditLogActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([targetType, targetId, createdAt])
+  @@index([actorId, createdAt])
+  @@map("audit_logs")
+}
+
+model JobRun {
+  id            String     @id @default(uuid()) @db.Uuid
+  jobType       JobRunType @map("job_type")
+  businessJobId String     @map("business_job_id") @db.Uuid
+  queueJobId    String?    @map("queue_job_id") @db.VarChar(128)
+  status        JobStatus
+  message       String?
+  createdAt     DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  startedAt     DateTime?  @map("started_at") @db.Timestamptz(6)
+  finishedAt    DateTime?  @map("finished_at") @db.Timestamptz(6)
+
+  @@index([jobType, businessJobId])
+  @@index([queueJobId])
+  @@map("job_runs")
+}

@@ -1,0 +1,46 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light;
+}
+
+html,
+body {
+  min-height: 100%;
+}
+
+body {
+  background: #ffffff;
+  color: #0f172a;
+}
+
+.content-prose {
+  --tw-prose-body: #334155;
+  --tw-prose-headings: #0f172a;
+  --tw-prose-links: #4338ca;
+  --tw-prose-bold: #0f172a;
+  --tw-prose-bullets: #94a3b8;
+  --tw-prose-hr: #e2e8f0;
+  --tw-prose-quotes: #334155;
+  --tw-prose-quote-borders: #cbd5e1;
+  --tw-prose-captions: #64748b;
+  --tw-prose-code: #0f172a;
+  --tw-prose-pre-code: #e2e8f0;
+  --tw-prose-pre-bg: #0f172a;
+}
+
+.content-prose a {
+  text-decoration: none;
+  border-bottom: 1px solid rgba(67, 56, 202, 0.2);
+}
+
+.content-prose a:hover {
+  border-bottom-color: rgba(67, 56, 202, 0.55);
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}

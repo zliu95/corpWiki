@@ -1,0 +1,5 @@
+{
+  "name": "Enterprise WikiBook",
+  "description": "An AI-powered enterprise knowledge base organized into Books and structured entries with Q&A capabilities.",
+  "requestFramePermissions": []
+}

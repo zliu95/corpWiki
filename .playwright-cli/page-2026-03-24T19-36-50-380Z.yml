@@ -1,0 +1,133 @@
+- generic [ref=e2]:
+  - complementary [ref=e3]:
+    - generic [ref=e4]:
+      - generic [ref=e5]: KC
+      - generic [ref=e6]:
+        - paragraph [ref=e7]: Knowledge Compiler
+        - heading "CorpWiki" [level=1] [ref=e8]
+        - paragraph [ref=e9]: 证据驱动的企业知识编译系统
+    - navigation [ref=e10]:
+      - link "Books Knowledge spaces" [ref=e11] [cursor=pointer]:
+        - /url: /
+        - generic [ref=e12]: Books
+        - generic [ref=e13]: Knowledge spaces
+      - link "Review Approval queue" [ref=e14] [cursor=pointer]:
+        - /url: /review
+        - generic [ref=e15]: Review
+        - generic [ref=e16]: Approval queue
+      - link "Search Fragment retrieval" [ref=e17] [cursor=pointer]:
+        - /url: /search
+        - generic [ref=e18]: Search
+        - generic [ref=e19]: Fragment retrieval
+      - link "QA Approved answers" [ref=e20] [cursor=pointer]:
+        - /url: /qa
+        - generic [ref=e21]: QA
+        - generic [ref=e22]: Approved answers
+    - generic [ref=e23]:
+      - paragraph [ref=e24]: System Focus
+      - generic [ref=e25]:
+        - generic [ref=e26]:
+          - strong [ref=e27]: Evidence First
+          - paragraph [ref=e28]: 段落级引用与可追溯可信文档
+        - generic [ref=e29]:
+          - strong [ref=e30]: Review Gate
+          - paragraph [ref=e31]: 正式内容只来自审核通过版本
+    - generic [ref=e32]:
+      - generic [ref=e33]: Books
+      - generic [ref=e34]: Entries
+      - generic [ref=e35]: Evidence
+  - main [ref=e36]:
+    - generic [ref=e37]:
+      - generic [ref=e38]:
+        - paragraph [ref=e39]: Workspace
+        - heading "Knowledge Spaces" [level=2] [ref=e40]
+        - paragraph [ref=e41]: 浏览各个 Book 命名空间及其知识资产。
+      - generic [ref=e42]:
+        - generic [ref=e43]: Reviewed Publishing
+        - generic [ref=e44]: AI Assisted
+    - generic [ref=e46]:
+      - generic [ref=e47]:
+        - paragraph [ref=e48]: Workspace
+        - heading "Books" [level=2] [ref=e49]
+        - paragraph [ref=e50]: Browse books as knowledge namespaces. Each book owns its source assets, trusted documents, entry namespace, and rewrite pipeline.
+        - generic [ref=e51]:
+          - generic [ref=e52]:
+            - generic [ref=e53]: Total Books
+            - strong [ref=e54]: "5"
+          - generic [ref=e55]:
+            - generic [ref=e56]: Active Namespaces
+            - strong [ref=e57]: "0"
+          - generic [ref=e58]:
+            - generic [ref=e59]: Primary Mode
+            - strong [ref=e60]: Review-led publishing
+      - generic [ref=e61]:
+        - generic [ref=e62]:
+          - paragraph [ref=e63]: Knowledge Spaces
+          - heading "Current Books" [level=3] [ref=e64]
+        - paragraph [ref=e65]: Each book isolates its own source assets, trusted documents, entries, TOC structure, and rewrite jobs.
+      - generic [ref=e66]:
+        - generic [ref=e67]:
+          - generic [ref=e68]:
+            - generic [ref=e69]: ACTIVE
+            - generic [ref=e70]: 0536f918
+          - heading "Pipeline Runtime Smoke" [level=2] [ref=e71]
+          - paragraph [ref=e72]: upload and trusted doc flow
+          - generic [ref=e73]:
+            - generic [ref=e74]: Knowledge namespace
+            - generic [ref=e75]:
+              - link "Open Book" [ref=e76] [cursor=pointer]:
+                - /url: /books/0536f918-64f2-4b6d-9387-2783c12cfe7c
+              - link "Pipeline" [ref=e77] [cursor=pointer]:
+                - /url: /books/0536f918-64f2-4b6d-9387-2783c12cfe7c/pipeline
+        - generic [ref=e78]:
+          - generic [ref=e79]:
+            - generic [ref=e80]: ACTIVE
+            - generic [ref=e81]: a03cd6a6
+          - heading "Analysis Queue Smoke Test" [level=2] [ref=e82]
+          - paragraph [ref=e83]: auto analysis queue check
+          - generic [ref=e84]:
+            - generic [ref=e85]: Knowledge namespace
+            - generic [ref=e86]:
+              - link "Open Book" [ref=e87] [cursor=pointer]:
+                - /url: /books/a03cd6a6-63cb-4c06-bda3-9c9490a59d3d
+              - link "Pipeline" [ref=e88] [cursor=pointer]:
+                - /url: /books/a03cd6a6-63cb-4c06-bda3-9c9490a59d3d/pipeline
+        - generic [ref=e89]:
+          - generic [ref=e90]:
+            - generic [ref=e91]: ACTIVE
+            - generic [ref=e92]: ededf594
+          - heading "Queue Smoke Test 3" [level=2] [ref=e93]
+          - paragraph [ref=e94]: auto queue check
+          - generic [ref=e95]:
+            - generic [ref=e96]: Knowledge namespace
+            - generic [ref=e97]:
+              - link "Open Book" [ref=e98] [cursor=pointer]:
+                - /url: /books/ededf594-6dcd-4e64-b301-6d1614b85941
+              - link "Pipeline" [ref=e99] [cursor=pointer]:
+                - /url: /books/ededf594-6dcd-4e64-b301-6d1614b85941/pipeline
+        - generic [ref=e100]:
+          - generic [ref=e101]:
+            - generic [ref=e102]: ACTIVE
+            - generic [ref=e103]: 57f41d8d
+          - heading "Queue Smoke Test 2" [level=2] [ref=e104]
+          - paragraph [ref=e105]: auto queue check
+          - generic [ref=e106]:
+            - generic [ref=e107]: Knowledge namespace
+            - generic [ref=e108]:
+              - link "Open Book" [ref=e109] [cursor=pointer]:
+                - /url: /books/57f41d8d-4159-4758-bb2a-a2b0eb8d2a38
+              - link "Pipeline" [ref=e110] [cursor=pointer]:
+                - /url: /books/57f41d8d-4159-4758-bb2a-a2b0eb8d2a38/pipeline
+        - generic [ref=e111]:
+          - generic [ref=e112]:
+            - generic [ref=e113]: ACTIVE
+            - generic [ref=e114]: 9bd1e901
+          - heading "Queue Smoke Test" [level=2] [ref=e115]
+          - paragraph [ref=e116]: auto queue check
+          - generic [ref=e117]:
+            - generic [ref=e118]: Knowledge namespace
+            - generic [ref=e119]:
+              - link "Open Book" [ref=e120] [cursor=pointer]:
+                - /url: /books/9bd1e901-e74f-403b-ac06-91dbc0a783b4
+              - link "Pipeline" [ref=e121] [cursor=pointer]:
+                - /url: /books/9bd1e901-e74f-403b-ac06-91dbc0a783b4/pipeline
