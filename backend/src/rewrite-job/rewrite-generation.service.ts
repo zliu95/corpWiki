@@ -21,6 +21,14 @@ type RewriteArtifactInput = {
   description?: string | null;
 };
 
+export type RewriteSourceBlockInput = {
+  id: string;
+  blockType: string;
+  headingPath?: string[] | null;
+  summary?: string | null;
+  content?: string | null;
+};
+
 type ExistingParagraphInput = {
   blockId: string;
   content: string;
@@ -97,6 +105,22 @@ export type StructurePlanResult = {
 export type RewriteStrategySnapshot = {
   contentMode: RewriteContentMode;
   structureMode: RewriteStructureMode;
+};
+
+export type PlannedEntryNodeCandidate = {
+  nodeRef: string;
+  action: 'create' | 'update' | 'reuse';
+  targetEntryId: string | null;
+  title: string;
+  summary: string;
+  parentRef: string | null;
+  orderIndex: number;
+  sourceBlockIds: string[];
+};
+
+export type PlannedEntryNodePlanResult = {
+  nodes: PlannedEntryNodeCandidate[];
+  meta: RewriteExecutionMeta;
 };
 
 const NEW_ENTRY_SCHEMA = {
@@ -221,6 +245,55 @@ const STRUCTURE_PLAN_SCHEMA = {
   },
 } as const;
 
+const ENTRY_NODE_PLAN_SCHEMA = {
+  name: 'rewrite_entry_node_plan',
+  strict: true,
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['nodes'],
+    properties: {
+      nodes: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: [
+            'nodeRef',
+            'action',
+            'targetEntryId',
+            'title',
+            'summary',
+            'parentRef',
+            'orderIndex',
+            'sourceBlockIds',
+          ],
+          properties: {
+            nodeRef: { type: 'string' },
+            action: {
+              type: 'string',
+              enum: ['create', 'update', 'reuse'],
+            },
+            targetEntryId: {
+              anyOf: [{ type: 'string' }, { type: 'null' }],
+            },
+            title: { type: 'string' },
+            summary: { type: 'string' },
+            parentRef: {
+              anyOf: [{ type: 'string' }, { type: 'null' }],
+            },
+            orderIndex: { type: 'integer' },
+            sourceBlockIds: {
+              type: 'array',
+              items: { type: 'string' },
+            },
+          },
+        },
+      },
+    },
+  },
+} as const;
+
 @Injectable()
 export class RewriteGenerationService {
   private readonly logger = new Logger(RewriteGenerationService.name);
@@ -268,6 +341,8 @@ export class RewriteGenerationService {
       '- If the document has many fragments or several headings, prefer 2 to 6 entries rather than only one.',
       '- Avoid duplicating existing entry titles.',
       '- Rewrite each planned title into a concise knowledge-entry title, not a raw document filename or raw document title.',
+      '- Do not include marketing copy, contact instructions, bracketed side notes, or phrases like “名单很长”“联系我们”“扫码领取”“加微信”.',
+      '- Titles must be short, clear, and tightly aligned to the content topic.',
       '- Consider images or other attachments as part of topic boundaries when they carry important information.',
       '- Output must be Chinese.',
       '',
@@ -312,6 +387,80 @@ export class RewriteGenerationService {
     }
   }
 
+  async generateEntryNodePlan(input: {
+    bookName: string;
+    trustedDocumentTitle: string;
+    plannedEntries: EntryPlanItem[];
+    existingEntries: Array<{
+      entryId: string;
+      title: string;
+      summary?: string | null;
+      parentEntryId?: string | null;
+    }>;
+    sourceBlocks: RewriteSourceBlockInput[];
+  }): Promise<PlannedEntryNodePlanResult> {
+    const runtimeClient = await this.getRuntimeClient();
+    if (!runtimeClient) {
+      return {
+        nodes: this.buildEntryNodePlanFallback(input),
+        meta: this.buildFallbackMeta(null, null, 'No runtime client available'),
+      };
+    }
+
+    const prompt = [
+      `Book: ${input.bookName}`,
+      `Trusted document title: ${input.trustedDocumentTitle}`,
+      'Task: convert the planned entry list into an executable entry tree plan.',
+      'Requirements:',
+      '- Decide whether each planned entry should create a new entry, update an existing entry, or reuse an existing entry.',
+      '- nodeRef must be a short stable identifier for this planned node, such as "n1", "n2", "n3".',
+      '- Use targetEntryId only when action is update or reuse.',
+      '- parentRef should reference another planned nodeRef when a child relationship is needed; otherwise null.',
+      '- orderIndex should define sibling order from 0.',
+      '- sourceBlockIds must come only from the provided source blocks.',
+      '- Do not output long sentence-like titles; titles should be concise Chinese knowledge titles.',
+      '- Do not include marketing copy, contact instructions, bracketed side notes, or phrases like “名单很长”“联系我们”“扫码领取”“加微信”.',
+      '- Titles must be highly relevant to the assigned content and should usually be noun phrases, not complete promotional sentences.',
+      '- Avoid flattening everything to top-level when parent-child relationships are obvious.',
+      '- Avoid creating duplicate entries when an existing entry clearly matches the same topic.',
+      '- Output must be Chinese, but entry ids and source block ids must remain unchanged.',
+      '',
+      'Existing entries:',
+      JSON.stringify(input.existingEntries, null, 2),
+      '',
+      'Planned entries:',
+      JSON.stringify(input.plannedEntries, null, 2),
+      '',
+      'Source blocks:',
+      JSON.stringify(input.sourceBlocks, null, 2),
+    ].join('\n');
+
+    try {
+      const completion = await this.createStructuredCompletion({
+        client: runtimeClient.client,
+        model: runtimeClient.model,
+        provider: runtimeClient.provider,
+        system:
+          'You create executable entry tree plans for an enterprise knowledge book. Return only a compact node plan for create, update, and reuse decisions.',
+        prompt,
+        schema: ENTRY_NODE_PLAN_SCHEMA,
+      });
+
+      const parsed = JSON.parse(completion) as { nodes: PlannedEntryNodeCandidate[] };
+      return {
+        nodes: this.sanitizeEntryNodePlan(parsed.nodes, input),
+        meta: this.buildSuccessMeta(runtimeClient.provider, runtimeClient.model),
+      };
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : 'unknown error';
+      this.logger.warn(`Entry node planning failed, falling back to deterministic node plan: ${reason}`);
+      return {
+        nodes: this.buildEntryNodePlanFallback(input),
+        meta: this.buildFallbackMeta(runtimeClient.provider, runtimeClient.model, reason),
+      };
+    }
+  }
+
   buildSourceStructuredEntryPlan(input: {
     trustedDocumentTitle: string;
     fragments: RewriteFragmentInput[];
@@ -341,6 +490,7 @@ export class RewriteGenerationService {
     bookName: string;
     trustedDocumentTitle: string;
     fragments: RewriteFragmentInput[];
+    sourceBlocks?: RewriteSourceBlockInput[];
     existingEntryTitles: string[];
     plannedTitle?: string;
     plannedSummary?: string;
@@ -375,8 +525,13 @@ export class RewriteGenerationService {
       '- Return 2 to 6 paragraphs when material supports it.',
       '- Every paragraph must cite at least one fragment id from the provided list.',
       '- Rewrite the title into a concise knowledge-entry title and avoid duplicating existing entry titles.',
+      '- Do not include marketing copy, contact instructions, bracketed side notes, or phrases like “名单很长”“联系我们”“扫码领取”“加微信”.',
+      '- The title must be a concise topic label, not a sentence or promotional copy.',
       '- If an image or attachment is important, write the surrounding prose so an image block can be inserted near the relevant section.',
       '- Output must be Chinese.',
+      '',
+      'Source blocks:',
+      JSON.stringify(input.sourceBlocks ?? [], null, 2),
       '',
       'Artifacts:',
       JSON.stringify(input.artifacts ?? [], null, 2),
@@ -1034,6 +1189,93 @@ export class RewriteGenerationService {
     return this.sanitizeEntryPlan(items, input.fragments, input.trustedDocumentTitle);
   }
 
+  private buildEntryNodePlanFallback(input: {
+    trustedDocumentTitle: string;
+    plannedEntries: EntryPlanItem[];
+    existingEntries: Array<{
+      entryId: string;
+      title: string;
+      summary?: string | null;
+      parentEntryId?: string | null;
+    }>;
+    sourceBlocks: RewriteSourceBlockInput[];
+  }): PlannedEntryNodeCandidate[] {
+    const existingEntriesByNormalizedTitle = new Map(
+      input.existingEntries.map((entry) => [
+        this.normalizePlanTitle(entry.title, entry.title, [], 0).toLowerCase(),
+        entry,
+      ]),
+    );
+
+    const allSourceBlockIds = input.sourceBlocks.map((block) => block.id);
+
+    return input.plannedEntries.map((plan, index) => {
+      const normalizedTitle = this.normalizePlanTitle(plan.title, plan.title, [], index).toLowerCase();
+      const matched = existingEntriesByNormalizedTitle.get(normalizedTitle);
+
+      return {
+        action: matched ? 'update' : 'create',
+        nodeRef: `n${index + 1}`,
+        targetEntryId: matched?.entryId ?? null,
+        title: plan.title,
+        summary: plan.summary,
+        parentRef: null,
+        orderIndex: index,
+        sourceBlockIds: allSourceBlockIds,
+      };
+    });
+  }
+
+  private sanitizeEntryNodePlan(
+    nodes: PlannedEntryNodeCandidate[],
+    input: {
+      trustedDocumentTitle: string;
+      plannedEntries: EntryPlanItem[];
+      existingEntries: Array<{
+        entryId: string;
+        title: string;
+        summary?: string | null;
+        parentEntryId?: string | null;
+      }>;
+      sourceBlocks: RewriteSourceBlockInput[];
+    },
+  ) {
+    const allowedSourceBlockIds = new Set(input.sourceBlocks.map((block) => block.id));
+    const allowedExistingEntryIds = new Set(input.existingEntries.map((entry) => entry.entryId));
+
+    const sanitized: PlannedEntryNodeCandidate[] = nodes
+      .map((node, index) => ({
+        action:
+          node.action === 'update' || node.action === 'reuse'
+            ? node.action
+            : ('create' as const),
+        nodeRef: node.nodeRef.trim() || `n${index + 1}`,
+        targetEntryId:
+          node.targetEntryId && allowedExistingEntryIds.has(node.targetEntryId)
+            ? node.targetEntryId
+            : null,
+        title: node.title.trim() || input.plannedEntries[index]?.title || `${input.trustedDocumentTitle} ${index + 1}`,
+        summary:
+          node.summary.trim() ||
+          input.plannedEntries[index]?.summary ||
+          `${input.trustedDocumentTitle}相关内容整理。`,
+        parentRef:
+          node.parentRef?.trim()
+            ? node.parentRef.trim()
+            : null,
+        orderIndex:
+          typeof node.orderIndex === 'number' && node.orderIndex >= 0 ? node.orderIndex : index,
+        sourceBlockIds: [...new Set(node.sourceBlockIds.filter((id) => allowedSourceBlockIds.has(id)))],
+      }))
+      .filter((node) => node.sourceBlockIds.length > 0);
+
+    if (sanitized.length === 0) {
+      return this.buildEntryNodePlanFallback(input);
+    }
+
+    return sanitized;
+  }
+
   private buildStructurePlanFallback(input: {
     bookName: string;
     entries: Array<{
@@ -1297,7 +1539,7 @@ export class RewriteGenerationService {
     fragments: RewriteFragmentInput[],
     index: number,
   ) {
-    const rawTitle = title?.trim() || '';
+    const rawTitle = this.cleanPlanTitle(title?.trim() || '');
     if (rawTitle && !this.isGenericPlanTitle(rawTitle, trustedDocumentTitle)) {
       return rawTitle;
     }
@@ -1319,6 +1561,16 @@ export class RewriteGenerationService {
     }
 
     return `${trustedDocumentTitle} · 主题 ${index + 1}`;
+  }
+
+  private cleanPlanTitle(title: string) {
+    return title
+      .replace(/[（(][^）)]*(名单很长|联系我们|扫码|领取|加微信|微信|vx|v信|免费资料|获取资料)[^）)]*[）)]/giu, '')
+      .replace(/[:：]\s*[（(]?(名单很长|联系我们|扫码|领取|加微信|微信|vx|v信|免费资料|获取资料).*$/giu, '')
+      .replace(/\b(名单很长|联系我们|扫码|领取|加微信|微信|vx|v信|免费资料|获取资料)\b.*$/giu, '')
+      .replace(/[：:、，,；;]+$/g, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
   }
 
   private extractBestHeading(headingPath?: string[] | null) {
@@ -1433,6 +1685,7 @@ export class RewriteGenerationService {
     prompt: string;
     schema:
       | typeof ENTRY_PLAN_SCHEMA
+      | typeof ENTRY_NODE_PLAN_SCHEMA
       | typeof NEW_ENTRY_SCHEMA
       | typeof ENTRY_UPDATE_SCHEMA
       | typeof STRUCTURE_PLAN_SCHEMA;

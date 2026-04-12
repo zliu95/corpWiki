@@ -19,9 +19,23 @@ export type ParsedFragment = {
   artifactRefs?: string[];
 };
 
+export type ParsedSourceBlock = {
+  blockType: 'content' | 'image' | 'table' | 'audio' | 'video';
+  contentFormat: 'markdown' | 'plain';
+  content?: string;
+  summary?: string;
+  tokenCount?: number;
+  locator: Prisma.InputJsonValue;
+  headingPath?: string[];
+  locatorRef?: string;
+  artifactRefs?: string[];
+  metadata?: Record<string, unknown>;
+};
+
 export type ParsedDocument = {
   text: string;
   fragments: ParsedFragment[];
+  sourceBlocks: ParsedSourceBlock[];
   normalizedFormat: 'markdown' | 'transcript_markdown';
   normalizedContent: string;
   normalizedArtifacts: Array<{
@@ -102,6 +116,7 @@ export class DocumentParserService {
     const result = await parser.getText();
 
     const fragments: ParsedFragment[] = [];
+    const sourceBlocks: ParsedSourceBlock[] = [];
     const normalizedArtifacts: ParsedDocument['normalizedArtifacts'] = [];
     result.pages.forEach((page) => {
       const pageText = page.text.trim();
@@ -119,6 +134,7 @@ export class DocumentParserService {
         page: page.num,
       }, [`Page ${page.num}`]);
       fragments.push(...pageDocument.fragments);
+      sourceBlocks.push(...pageDocument.sourceBlocks);
       normalizedArtifacts.push(...pageDocument.normalizedArtifacts);
     });
 
@@ -127,8 +143,9 @@ export class DocumentParserService {
     return {
       text: result.text.trim(),
       fragments,
+      sourceBlocks,
       normalizedFormat: 'markdown',
-      normalizedContent: this.buildMarkdownFromPdfPages(result.pages),
+      normalizedContent: this.buildMarkdownFromSourceBlocks(sourceBlocks),
       normalizedArtifacts,
       metadata: {
         numPages: result.total,
@@ -159,6 +176,23 @@ export class DocumentParserService {
     return {
       text: '',
       fragments: [],
+      sourceBlocks: [
+        {
+          blockType: mediaType,
+          contentFormat: 'markdown',
+          content: `# ${title}\n\n> 原始${mediaType === 'audio' ? '音频' : '视频'}文件：${filename}\n\n> 识别结果将在 analysis 阶段生成。`,
+          summary: `${title}：${filename}`,
+          tokenCount: this.estimateTokenCount(filename),
+          locator: {
+            strategy: `${mediaType}_asset`,
+            filePath,
+          },
+          locatorRef: mediaType,
+          metadata: {
+            originalFilename: filename,
+          },
+        },
+      ],
       normalizedFormat: 'transcript_markdown',
       normalizedContent: `# ${title}\n\n> 原始${mediaType === 'audio' ? '音频' : '视频'}文件：${filename}\n\n> 识别结果将在 analysis 阶段生成。`,
       normalizedArtifacts: [
@@ -255,6 +289,41 @@ export class DocumentParserService {
 
       if (fragment.artifactRefs?.length) {
         parts.push(`> 附件引用：${fragment.artifactRefs.join(', ')}`);
+      }
+    }
+
+    return parts.join('\n\n');
+  }
+
+  private buildMarkdownFromSourceBlocks(sourceBlocks: ParsedSourceBlock[]) {
+    const parts: string[] = [];
+    let lastHeadingKey = '';
+
+    for (const block of sourceBlocks) {
+      const headingPath = block.headingPath ?? [];
+      const headingKey = headingPath.join(' / ');
+
+      if (headingKey && headingKey !== lastHeadingKey) {
+        const headingDepth = Math.min(headingPath.length, 6);
+        const headingTitle = headingPath[headingPath.length - 1] ?? headingKey;
+        parts.push(`${'#'.repeat(Math.max(headingDepth, 2))} ${headingTitle}`);
+        lastHeadingKey = headingKey;
+      }
+
+      if (block.blockType === 'image') {
+        const refs = block.artifactRefs ?? [];
+        if (refs.length) {
+          parts.push(`> 附件引用：${refs.join(', ')}`);
+        }
+        continue;
+      }
+
+      if (block.content?.trim()) {
+        parts.push(block.content.trim());
+      }
+
+      if (block.artifactRefs?.length) {
+        parts.push(`> 附件引用：${block.artifactRefs.join(', ')}`);
       }
     }
 
@@ -369,6 +438,7 @@ export class DocumentParserService {
   ): ParsedDocument {
     const blocks = this.splitBlocks(rawText);
     const fragments: ParsedFragment[] = [];
+    const sourceBlocks: ParsedSourceBlock[] = [];
     const normalizedArtifacts: ParsedDocument['normalizedArtifacts'] = [];
     const headingStack = [...baseHeadingPath];
     let paragraphIndex = 0;
@@ -409,6 +479,23 @@ export class DocumentParserService {
           },
         ),
       );
+      sourceBlocks.push({
+        blockType: tableArtifact ? 'table' : 'content',
+        contentFormat: tableArtifact ? 'plain' : 'markdown',
+        content,
+        summary: content.slice(0, 200),
+        tokenCount: this.estimateTokenCount(content),
+        locator: {
+          ...locatorBase,
+          paragraphIndex,
+        },
+        headingPath: headingStack.length ? [...headingStack] : undefined,
+        locatorRef:
+          typeof locatorBase.page === 'number'
+            ? `page:${locatorBase.page}/paragraph:${paragraphIndex}`
+            : `paragraph:${paragraphIndex}`,
+        artifactRefs: artifactRefs.length ? artifactRefs : undefined,
+      });
       paragraphIndex += 1;
     }
 
@@ -425,13 +512,30 @@ export class DocumentParserService {
           },
         ),
       );
+      sourceBlocks.push({
+        blockType: 'content',
+        contentFormat: 'markdown',
+        content: rawText.trim(),
+        summary: rawText.trim().slice(0, 200),
+        tokenCount: this.estimateTokenCount(rawText.trim()),
+        locator: {
+          ...locatorBase,
+          paragraphIndex: 0,
+        },
+        headingPath: baseHeadingPath.length ? [...baseHeadingPath] : undefined,
+        locatorRef:
+          typeof locatorBase.page === 'number'
+            ? `page:${locatorBase.page}/paragraph:0`
+            : 'paragraph:0',
+      });
     }
 
     return {
       text: fragments.map((fragment) => fragment.content).join('\n\n'),
       fragments,
+      sourceBlocks,
       normalizedFormat: 'markdown',
-      normalizedContent: this.buildMarkdownFromParagraphs(fragments),
+      normalizedContent: this.buildMarkdownFromSourceBlocks(sourceBlocks),
       normalizedArtifacts,
     };
   }
@@ -590,6 +694,7 @@ export class DocumentParserService {
       }
 
       const fragments: ParsedFragment[] = [];
+      const sourceBlocks: ParsedSourceBlock[] = [];
       const referencedArtifactIds = new Set<string>();
       const headingStack: string[] = [];
       let paragraphIndex = 0;
@@ -616,6 +721,19 @@ export class DocumentParserService {
             },
           ),
         );
+        sourceBlocks.push({
+          blockType: 'content',
+          contentFormat: 'markdown',
+          content,
+          summary: content.slice(0, 200),
+          tokenCount: this.estimateTokenCount(content),
+          locator: {
+            strategy: 'docx_xml_order',
+            paragraphIndex,
+          },
+          headingPath: pendingHeadingPath?.length ? [...pendingHeadingPath] : undefined,
+          locatorRef: `paragraph:${paragraphIndex}`,
+        });
         paragraphIndex += 1;
         pendingParagraphLines = [];
         pendingHeadingPath = undefined;
@@ -682,6 +800,27 @@ export class DocumentParserService {
             },
           ),
         );
+        sourceBlocks.push({
+          blockType:
+            block.kind === 'table'
+              ? 'table'
+              : artifactRefs.length > 0 && !content
+                ? 'image'
+                : artifactRefs.length > 0
+                  ? 'content'
+                  : 'content',
+          contentFormat: block.kind === 'table' ? 'plain' : 'markdown',
+          content: content || undefined,
+          summary: content ? content.slice(0, 200) : undefined,
+          tokenCount: content ? this.estimateTokenCount(content) : undefined,
+          locator: {
+            strategy: 'docx_xml_order',
+            paragraphIndex,
+          },
+          headingPath: headingStack.length ? [...headingStack] : undefined,
+          locatorRef: `paragraph:${paragraphIndex}`,
+          artifactRefs: artifactRefs.length ? artifactRefs : undefined,
+        });
         paragraphIndex += 1;
       }
 
@@ -700,6 +839,7 @@ export class DocumentParserService {
       return {
         text: fragments.map((fragment) => fragment.content).join('\n\n'),
         fragments,
+        sourceBlocks,
         normalizedFormat: 'markdown',
         normalizedContent,
         normalizedArtifacts: artifacts,

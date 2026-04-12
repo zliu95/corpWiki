@@ -5,9 +5,11 @@ backend/uploads/
 backend/.dev-server.log
 frontend/
 demo/
+backend-backup/
 wikibook/.env
 wikibook/node_modules/
 wikibook/dist/
 wikibook/.next/
 /.DS_Store
 docs/wo-yong-ai-zuo-le-ge-tu-shu-guan.html
+.playwright-cli/

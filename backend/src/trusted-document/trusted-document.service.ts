@@ -524,6 +524,9 @@ export class TrustedDocumentService {
         fragments: {
           orderBy: [{ sequenceIndex: 'asc' }, { createdAt: 'asc' }],
         },
+        sourceBlocks: {
+          orderBy: [{ orderIndex: 'asc' }, { createdAt: 'asc' }],
+        },
         artifacts: {
           orderBy: { createdAt: 'asc' },
         },
@@ -817,6 +820,20 @@ export class TrustedDocumentService {
         interpretationJson: artifact.interpretationJson,
         interpretedAt: artifact.interpretedAt,
         metadata: artifact.metadataJson,
+      })),
+      sourceBlocks: document.sourceBlocks.map((block) => ({
+        id: block.id,
+        orderIndex: block.orderIndex,
+        blockType: block.blockType,
+        contentFormat: block.contentFormat,
+        content: block.content,
+        summary: block.summary,
+        headingPath: block.headingPath,
+        locatorRef: block.locatorRef,
+        artifactRefs: block.artifactRefs,
+        locator: block.locator,
+        tokenCount: block.tokenCount,
+        createdAt: block.createdAt,
       })),
       fragments: document.fragments.map((fragment) => ({
         id: fragment.id,

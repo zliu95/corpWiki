@@ -418,6 +418,20 @@ export type TrustedDocumentDetail = {
     interpretedAt?: string | null;
     metadata?: Record<string, unknown> | unknown[] | null;
   }>;
+  sourceBlocks: Array<{
+    id: string;
+    orderIndex: number;
+    blockType: string;
+    contentFormat: string;
+    content?: string | null;
+    summary?: string | null;
+    headingPath?: unknown;
+    locatorRef?: string | null;
+    artifactRefs?: unknown;
+    locator: Record<string, unknown>;
+    tokenCount?: number | null;
+    createdAt: string;
+  }>;
   fragments: Array<{
     id: string;
     content: string;

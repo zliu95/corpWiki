@@ -407,6 +407,7 @@ model TrustedDocument {
   disabledBy                 User?                       @relation("TrustedDocumentDisabledBy", fields: [disabledById], references: [id], onDelete: SetNull)
   createdBy                  User                        @relation("TrustedDocumentCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
   fragments                  TrustedDocumentFragment[]
+  sourceBlocks               TrustedDocumentSourceBlock[]
   artifacts                  TrustedDocumentArtifact[]
   bookLinks                  BookTrustedDocument[]
   artifactInterpretationJobs ArtifactInterpretationJob[]
@@ -437,6 +438,30 @@ model TrustedDocumentFragment {
   @@index([trustedDocumentId])
   @@index([trustedDocumentId, sequenceIndex])
   @@map("trusted_document_fragments")
+}
+
+model TrustedDocumentSourceBlock {
+  id                String          @id @default(uuid()) @db.Uuid
+  trustedDocumentId String          @map("trusted_document_id") @db.Uuid
+  orderIndex        Int             @default(0) @map("order_index")
+  blockType         ParagraphBlockType @default(CONTENT) @map("block_type")
+  contentFormat     String          @default("markdown") @map("content_format") @db.VarChar(32)
+  content           String?
+  summary           String?
+  headingPath       Json?           @map("heading_path")
+  locatorRef        String?         @map("locator_ref") @db.VarChar(255)
+  artifactRefs      Json?           @map("artifact_refs")
+  locator           Json
+  tokenCount        Int?            @map("token_count")
+  metadataJson      Json?           @map("metadata_json")
+  createdAt         DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  trustedDocument TrustedDocument @relation(fields: [trustedDocumentId], references: [id], onDelete: Cascade)
+
+  @@index([trustedDocumentId])
+  @@index([trustedDocumentId, orderIndex])
+  @@map("trusted_document_source_blocks")
 }
 
 model TrustedDocumentArtifact {

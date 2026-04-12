@@ -27,6 +27,8 @@ import {
   EntryPlanItem,
   EntryUpdateRewriteCandidate,
   NewEntryRewriteCandidate,
+  PlannedEntryNodeCandidate,
+  RewriteSourceBlockInput,
   RewriteStrategySnapshot,
   RewriteGenerationService,
   StructurePlanItem,
@@ -42,7 +44,7 @@ type RewriteScope = {
 };
 
 type TrustedDocumentWithFragments = Prisma.TrustedDocumentGetPayload<{
-  include: { fragments: true; artifacts: true };
+  include: { fragments: true; sourceBlocks: true; artifacts: true };
 }>;
 
 type RelevantFragment = TrustedDocumentWithFragments['fragments'][number] & {
@@ -77,6 +79,24 @@ type EntryPlacementContext = {
 type PlannedTrustedDocumentDraft = {
   trustedDocumentId: string;
   plans: EntryPlanItem[];
+};
+
+type PlannedEntryNode = {
+  nodeId: string;
+  action: 'create' | 'update' | 'reuse';
+  targetEntryId: string | null;
+  title: string;
+  summary: string;
+  parentNodeId: string | null;
+  parentEntryId: string | null;
+  orderIndex: number;
+  fragmentIds: string[];
+  sourceBlockIds: string[];
+};
+
+type PlannedTrustedDocumentNodeSet = {
+  trustedDocumentId: string;
+  nodes: PlannedEntryNode[];
 };
 
 type TrustedDocumentArtifactSummary = {
@@ -117,7 +137,7 @@ type RewriteExecutionTrace = {
     usedFallback: boolean;
     fallbackReason: string | null;
     paragraphCount: number;
-    kind: 'new_entry' | 'entry_update';
+    kind: 'new_entry' | 'entry_update' | 'entry_reuse';
   }>;
   imageDrafting: Array<{
     trustedDocumentId: string;
@@ -546,6 +566,7 @@ export class RewriteJobService {
 
       const executionTrace = this.getExecutionTrace(job.payload);
       const plannedEntryDrafts: PlannedTrustedDocumentDraft[] = [];
+      const plannedEntryNodes: PlannedTrustedDocumentNodeSet[] = [];
 
       if (scope.includeNewEntries !== false) {
         for (const trustedDocument of trustedDocuments) {
@@ -608,6 +629,34 @@ export class RewriteJobService {
             trustedDocumentId: trustedDocument.id,
             plans: planResult.entries,
           });
+          const plannedNodesResult =
+            strategy.contentMode === 'knowledge_compile' &&
+            strategy.structureMode === 'ai_planned'
+              ? await this.buildKnowledgeCompilePlannedNodesWithAi({
+                  bookName: book.name,
+                  trustedDocument,
+                  plans: planResult.entries,
+                  existingEntries,
+                })
+              : {
+                  nodes: this.buildPlannedEntryNodes({
+                    trustedDocument,
+                    plans: planResult.entries,
+                    strategy,
+                    existingEntries,
+                  }),
+                  meta: {
+                    provider: null,
+                    model: null,
+                    usedFallback: false,
+                    fallbackReason: null,
+                  },
+                };
+
+          plannedEntryNodes.push({
+            trustedDocumentId: trustedDocument.id,
+            nodes: plannedNodesResult.nodes,
+          });
           this.pushDebugLog(debugLog, 'planning', 'Planned trusted document entries', {
             trustedDocumentId: trustedDocument.id,
             plannedEntryCount: planResult.entries.length,
@@ -615,6 +664,11 @@ export class RewriteJobService {
             model: planResult.meta.model ?? null,
             usedFallback: planResult.meta.usedFallback,
             fallbackReason: planResult.meta.fallbackReason ?? null,
+            plannedNodeCount: plannedNodesResult.nodes.length,
+            nodeProvider: plannedNodesResult.meta.provider ?? null,
+            nodeModel: plannedNodesResult.meta.model ?? null,
+            nodeUsedFallback: plannedNodesResult.meta.usedFallback,
+            nodeFallbackReason: plannedNodesResult.meta.fallbackReason ?? null,
           });
         }
       }
@@ -627,6 +681,7 @@ export class RewriteJobService {
             mode: forceFallback ? 'dev_fallback' : 'llm',
             trustedDocumentIds: trustedDocuments.map((item) => item.id),
             plannedEntryDrafts,
+            plannedEntryNodes,
             strategy,
             phase: enqueueDrafting ? 'drafting_queued' : 'planned',
             executionTrace,
@@ -725,6 +780,14 @@ export class RewriteJobService {
         fragmentIds: string[];
         paragraphVersionIds: string[];
       }> = [];
+      const reusedEntries: Array<{
+        trustedDocumentId: string;
+        query: string;
+        planTitle: string;
+        fragmentIds: string[];
+        sourceBlockIds: string[];
+        targetEntryId: string;
+      }> = [];
       const newEntryDrafts: Array<{
         trustedDocumentId: string;
         query: string;
@@ -816,24 +879,51 @@ export class RewriteJobService {
       }
 
       const storedPlans = this.getPlannedEntryDrafts(job.payload);
+      const storedNodes = this.getPlannedEntryNodes(job.payload);
       const plannedByDocumentId = new Map(
         storedPlans.map((item) => [item.trustedDocumentId, item.plans]),
       );
+      const plannedNodesByDocumentId = new Map(
+        storedNodes.map((item) => [item.trustedDocumentId, item.nodes]),
+      );
+      const plannedTouchedEntryIds = [...new Set(
+        storedNodes.flatMap((item) =>
+          item.nodes
+            .filter(
+              (node) =>
+                (node.action === 'update' || node.action === 'reuse') && node.targetEntryId,
+            )
+            .map((node) => node.targetEntryId as string),
+        ),
+      )];
+      const plannedUpdateEntries = await this.loadEntriesByIds(
+        job.bookId,
+        plannedTouchedEntryIds,
+      );
+      const plannedUpdateEntryMap = new Map(
+        plannedUpdateEntries.map((entry) => [entry.id, entry] as const),
+      );
       this.pushDebugLog(debugLog, 'drafting', 'Loaded planned entry drafts', {
         plannedDocumentCount: storedPlans.length,
+        plannedNodeDocumentCount: storedNodes.length,
+        plannedUpdateEntryCount: plannedUpdateEntries.length,
       });
 
       if (scope.includeNewEntries !== false) {
         for (const trustedDocument of trustedDocuments) {
+          const plannedNodes = plannedNodesByDocumentId.get(trustedDocument.id) ?? [];
           const entryPlan =
-            plannedByDocumentId.get(trustedDocument.id) ??
-            this.buildEntryPlanFallback(trustedDocument);
+            plannedNodes.length > 0
+              ? plannedNodes.map((node) => this.toEntryPlanItem(node))
+              : plannedByDocumentId.get(trustedDocument.id) ??
+                this.buildEntryPlanFallback(trustedDocument);
           this.pushDebugLog(debugLog, 'drafting', 'Drafting trusted document', {
             trustedDocumentId: trustedDocument.id,
             trustedDocumentTitle: trustedDocument.title,
             plannedEntryCount: entryPlan.length,
           });
           const usedImageArtifactIds = new Set<string>();
+          const createdEntryIdsByNodeId = new Map<string, string>();
           const fragmentMap = new Map(
             trustedDocument.fragments.map((fragment) => [
               fragment.id,
@@ -845,16 +935,134 @@ export class RewriteJobService {
           );
 
           for (const planItem of entryPlan) {
+            const plannedNode =
+              plannedNodes.find((node) => node.title === planItem.title) ?? null;
             const selectedFragments = planItem.fragmentIds
               .map((fragmentId) => fragmentMap.get(fragmentId) ?? null)
               .filter((fragment): fragment is RelevantFragment => Boolean(fragment))
               .slice(0, 12);
+            const selectedSourceBlocks = this.selectSourceBlocksForPlannedNode(
+              trustedDocument,
+              plannedNode,
+              selectedFragments.map((fragment) => fragment.id),
+            );
 
             if (!selectedFragments.length) {
               continue;
             }
 
-          const query = this.buildPlannedEntryRewriteQuery(trustedDocument.title, planItem);
+            const query = this.buildPlannedEntryRewriteQuery(trustedDocument.title, planItem);
+            if (plannedNode?.action === 'reuse' && plannedNode.targetEntryId) {
+              const reusedEntry = plannedUpdateEntryMap.get(plannedNode.targetEntryId) ?? null;
+              if (reusedEntry) {
+                executionTrace.drafting.push({
+                  trustedDocumentId: trustedDocument.id,
+                  plannedTitle: planItem.title,
+                  entryId: reusedEntry.id,
+                  entryTitle: this.getEntryTitle(reusedEntry),
+                  provider: null,
+                  model: 'planned_reuse',
+                  usedFallback: false,
+                  fallbackReason: null,
+                  paragraphCount: 0,
+                  kind: 'entry_reuse',
+                });
+                reusedEntries.push({
+                  trustedDocumentId: trustedDocument.id,
+                  query,
+                  planTitle: planItem.title,
+                  fragmentIds: selectedFragments.map((fragment) => fragment.id),
+                  sourceBlockIds: plannedNode.sourceBlockIds,
+                  targetEntryId: reusedEntry.id,
+                });
+                this.pushDebugLog(debugLog, 'drafting', 'Reused existing entry from planned node', {
+                  trustedDocumentId: trustedDocument.id,
+                  targetEntryId: reusedEntry.id,
+                  entryTitle: this.getEntryTitle(reusedEntry),
+                });
+                continue;
+              }
+            }
+
+            if (plannedNode?.action === 'update' && plannedNode.targetEntryId) {
+              const targetEntry = plannedUpdateEntryMap.get(plannedNode.targetEntryId) ?? null;
+              if (targetEntry) {
+                const updateResult = forceFallback
+                  ? {
+                      candidate: this.buildDevEntryUpdateCandidate(targetEntry, selectedFragments),
+                      meta: {
+                        provider: null,
+                        model: null,
+                        usedFallback: true,
+                        fallbackReason: 'Forced dev fallback',
+                      },
+                    }
+                  : await this.rewriteGenerationService.generateEntryUpdateCandidate({
+                      bookName: book.name,
+                      entryTitle: this.getEntryTitle(targetEntry),
+                      artifacts: this.getTrustedDocumentArtifactsFromRelevantFragments(
+                        trustedDocuments,
+                        selectedFragments.map((fragment) => fragment.id),
+                      ),
+                      currentParagraphs: targetEntry.paragraphBlocks
+                        .filter((block) => block.latestApprovedVersion)
+                        .map((block) => ({
+                          blockId: block.id,
+                          orderIndex: block.orderIndex,
+                          content: block.latestApprovedVersion!.content,
+                        })),
+                      fragments: selectedFragments.map((fragment) => ({
+                        id: fragment.id,
+                        content: fragment.content,
+                        summary: fragment.summary,
+                        locator: fragment.locator,
+                        headingPath: this.toStringArray(fragment.headingPath),
+                        artifactRefs: this.toStringArray(fragment.artifactRefs),
+                      })),
+                    });
+
+                const paragraphVersionIds = await this.applyEntryUpdateCandidate({
+                  jobId: job.id,
+                  jobBookId: job.bookId,
+                  triggeredById: job.triggeredById,
+                  entry: targetEntry,
+                  candidate: updateResult.candidate,
+                  trustedDocuments,
+                });
+
+                createdParagraphVersionIds.push(...paragraphVersionIds);
+                executionTrace.drafting.push({
+                  trustedDocumentId: trustedDocument.id,
+                  plannedTitle: planItem.title,
+                  entryId: targetEntry.id,
+                  entryTitle: this.getEntryTitle(targetEntry),
+                  provider: updateResult.meta.provider,
+                  model: updateResult.meta.model,
+                  usedFallback: updateResult.meta.usedFallback,
+                  fallbackReason: updateResult.meta.fallbackReason,
+                  paragraphCount: updateResult.candidate.paragraphs.length,
+                  kind: 'entry_update',
+                });
+                entryUpdates.push({
+                  entryId: targetEntry.id,
+                  query,
+                  fragmentIds: selectedFragments.map((fragment) => fragment.id),
+                  paragraphVersionIds,
+                });
+                this.pushDebugLog(debugLog, 'drafting', 'Updated existing entry from planned node', {
+                  trustedDocumentId: trustedDocument.id,
+                  targetEntryId: targetEntry.id,
+                  entryTitle: this.getEntryTitle(targetEntry),
+                  paragraphVersionCount: paragraphVersionIds.length,
+                  provider: updateResult.meta.provider ?? null,
+                  model: updateResult.meta.model ?? null,
+                  usedFallback: updateResult.meta.usedFallback,
+                  fallbackReason: updateResult.meta.fallbackReason ?? null,
+                });
+                continue;
+              }
+            }
+
             const newEntryResult = forceFallback
               ? {
                   candidate:
@@ -872,6 +1080,7 @@ export class RewriteJobService {
                   bookName: book.name,
                   trustedDocument,
                   selectedFragments,
+                  selectedSourceBlocks,
                   planItem,
                   knownTitles,
                   strategy,
@@ -886,6 +1095,8 @@ export class RewriteJobService {
               existingEntries,
               usedImageArtifactIds,
               strategy,
+              plannedNode,
+              createdEntryIdsByNodeId,
             });
 
             createdEntries.push(result.entryId);
@@ -931,6 +1142,9 @@ export class RewriteJobService {
               titleRevisionId: result.titleRevisionId,
               paragraphVersionIds: [...result.paragraphVersionIds, ...result.imageParagraphVersionIds],
             });
+            if (plannedNode) {
+              createdEntryIdsByNodeId.set(plannedNode.nodeId, result.entryId);
+            }
             this.pushDebugLog(debugLog, 'drafting', 'Created entry draft', {
               trustedDocumentId: trustedDocument.id,
               entryId: result.entryId,
@@ -958,6 +1172,7 @@ export class RewriteJobService {
             createdParagraphVersionIds,
             trustedDocumentIds: trustedDocuments.map((item) => item.id),
             entryUpdates,
+            reusedEntries,
             newEntryDrafts,
             phase: 'completed',
             strategy,
@@ -1004,6 +1219,9 @@ export class RewriteJobService {
         fragments: {
           orderBy: [{ sequenceIndex: 'asc' }, { createdAt: 'asc' }],
         },
+        sourceBlocks: {
+          orderBy: [{ orderIndex: 'asc' }, { createdAt: 'asc' }],
+        },
         artifacts: {
           orderBy: { createdAt: 'asc' },
         },
@@ -1045,6 +1263,13 @@ export class RewriteJobService {
       return this.buildEntryPlanFallback(trustedDocument);
     }
 
+    if (strategy.contentMode === 'source_preserving' && trustedDocument.sourceBlocks.length > 0) {
+      return this.buildSourceBlockStructuredEntryPlan({
+        trustedDocument,
+        structureMode: strategy.structureMode,
+      });
+    }
+
     return this.rewriteGenerationService.buildSourceStructuredEntryPlan({
       trustedDocumentTitle: trustedDocument.title,
       fragments: plannerFragments,
@@ -1076,6 +1301,25 @@ export class RewriteJobService {
       });
     }
 
+    if (
+      input.strategy.contentMode === 'source_preserving' &&
+      input.trustedDocument.sourceBlocks.length > 0
+    ) {
+      const entries = this.buildSourceBlockStructuredEntryPlan({
+        trustedDocument: input.trustedDocument,
+        structureMode: input.strategy.structureMode,
+      });
+      return {
+        entries,
+        meta: {
+          provider: null,
+          model: 'source_blocks',
+          usedFallback: false,
+          fallbackReason: null,
+        },
+      };
+    }
+
     return this.rewriteGenerationService.buildSourceStructuredEntryPlan({
       trustedDocumentTitle: input.trustedDocument.title,
       fragments: input.fragments,
@@ -1083,10 +1327,443 @@ export class RewriteJobService {
     });
   }
 
+  private buildSourceBlockStructuredEntryPlan(input: {
+    trustedDocument: TrustedDocumentWithFragments;
+    structureMode: Extract<RewriteStructureMode, 'source_headings' | 'single_entry'>;
+  }): EntryPlanItem[] {
+    if (input.structureMode === 'single_entry') {
+      return [
+        {
+          title: input.trustedDocument.title,
+          summary: `${input.trustedDocument.title}相关内容整理。`,
+          fragmentIds: this.dedupeFragmentIds(
+            input.trustedDocument.sourceBlocks.flatMap((block) =>
+              this.resolveFragmentIdsForSourceBlock(input.trustedDocument, block),
+            ),
+          ),
+          suggestedParentTitle: null,
+        },
+      ];
+    }
+
+    const groups = new Map<
+      string,
+      {
+        title: string;
+        blockOrder: number;
+        fragmentIds: string[];
+      }
+    >();
+
+    for (const block of input.trustedDocument.sourceBlocks) {
+      const headingPath = this.toStringArray(block.headingPath) ?? [];
+      const headingTitle =
+        headingPath[headingPath.length - 1]?.trim() || input.trustedDocument.title;
+      const headingKey = this.normalizeSourceHeadingKey(headingTitle) ?? input.trustedDocument.id;
+      const fragmentIds = this.resolveFragmentIdsForSourceBlock(input.trustedDocument, block);
+      const current = groups.get(headingKey);
+
+      if (current) {
+        current.fragmentIds.push(...fragmentIds);
+        current.blockOrder = Math.min(current.blockOrder, block.orderIndex);
+        continue;
+      }
+
+      groups.set(headingKey, {
+        title: headingTitle,
+        blockOrder: block.orderIndex,
+        fragmentIds: [...fragmentIds],
+      });
+    }
+
+    return [...groups.values()]
+      .sort((left, right) => left.blockOrder - right.blockOrder)
+      .map((group) => ({
+        title: group.title,
+        summary: `${group.title}相关内容整理。`,
+        fragmentIds: this.dedupeFragmentIds(group.fragmentIds),
+        suggestedParentTitle: null,
+      }))
+      .filter((item) => item.fragmentIds.length > 0);
+  }
+
+  private buildPlannedEntryNodes(input: {
+    trustedDocument: TrustedDocumentWithFragments;
+    plans: EntryPlanItem[];
+    strategy: RewriteStrategySnapshot;
+    existingEntries: EntryPlacementContext[];
+  }): PlannedEntryNode[] {
+    if (input.trustedDocument.sourceBlocks.length > 0) {
+      if (input.strategy.structureMode === 'single_entry') {
+        return [
+          {
+            nodeId: `${input.trustedDocument.id}:0`,
+            action: 'create',
+            targetEntryId: null,
+            title: input.plans[0]?.title ?? input.trustedDocument.title,
+            summary:
+              input.plans[0]?.summary ??
+              `${input.plans[0]?.title ?? input.trustedDocument.title}相关内容整理。`,
+            parentNodeId: null,
+            parentEntryId: null,
+            orderIndex: 0,
+            fragmentIds: this.dedupeFragmentIds(
+              input.trustedDocument.sourceBlocks.flatMap((block) =>
+                this.resolveFragmentIdsForSourceBlock(input.trustedDocument, block),
+              ),
+            ),
+            sourceBlockIds: input.trustedDocument.sourceBlocks.map((block) => block.id),
+          },
+        ];
+      }
+
+      if (input.strategy.structureMode === 'source_headings') {
+        return this.buildSourceHeadingNodesFromSourceBlocks(input.trustedDocument);
+      }
+    }
+
+    if (input.strategy.contentMode === 'knowledge_compile') {
+      return this.buildKnowledgeCompilePlannedNodes(input);
+    }
+
+    return input.plans.map((plan, index) => ({
+      nodeId: `${input.trustedDocument.id}:${index}`,
+      action: 'create',
+      targetEntryId: null,
+      title: plan.title,
+      summary: plan.summary,
+      parentNodeId: null,
+      parentEntryId: null,
+      orderIndex: index,
+      fragmentIds: this.dedupeFragmentIds(plan.fragmentIds),
+      sourceBlockIds: [],
+    }));
+  }
+
+  private buildKnowledgeCompilePlannedNodes(input: {
+    trustedDocument: TrustedDocumentWithFragments;
+    plans: EntryPlanItem[];
+    strategy: RewriteStrategySnapshot;
+    existingEntries: EntryPlacementContext[];
+  }): PlannedEntryNode[] {
+    const allSourceBlockIds = input.trustedDocument.sourceBlocks.map((block) => block.id);
+    const existingTitles = input.existingEntries.map((entry) => ({
+      id: entry.id,
+      title:
+        entry.latestApprovedTitleRevision?.title ??
+        entry.titleRevisions[0]?.title ??
+        '',
+    }));
+
+    const draftNodes = input.plans.map((plan, index) => {
+      const normalizedTitle = this.normalizeSourceHeadingKey(plan.title) ?? plan.title;
+      const matchedExisting = existingTitles.find((entry) => {
+        const existingTitleKey = this.normalizeSourceHeadingKey(entry.title) ?? entry.title;
+        return (
+          existingTitleKey === normalizedTitle ||
+          existingTitleKey.includes(normalizedTitle) ||
+          normalizedTitle.includes(existingTitleKey)
+        );
+      });
+
+      return {
+        nodeId: `${input.trustedDocument.id}:${index}`,
+        action: matchedExisting ? ('update' as const) : ('create' as const),
+        targetEntryId: matchedExisting?.id ?? null,
+        title: plan.title,
+        summary: plan.summary,
+        parentTitle: plan.suggestedParentTitle?.trim() || null,
+        orderIndex: index,
+        fragmentIds: this.dedupeFragmentIds(plan.fragmentIds),
+        sourceBlockIds:
+          this.resolveSourceBlockIdsForFragmentIds(input.trustedDocument, plan.fragmentIds).length > 0
+            ? this.resolveSourceBlockIdsForFragmentIds(input.trustedDocument, plan.fragmentIds)
+            : allSourceBlockIds,
+      };
+    });
+
+    const nodeIdByTitle = new Map(
+      draftNodes.map((node) => [
+        this.normalizeSourceHeadingKey(node.title) ?? node.title,
+        node.nodeId,
+      ] as const),
+    );
+
+    return draftNodes.map((node) => ({
+      nodeId: node.nodeId,
+      action: node.action,
+      targetEntryId: node.targetEntryId,
+      title: node.title,
+      summary: node.summary,
+      parentNodeId: node.parentTitle
+        ? nodeIdByTitle.get(this.normalizeSourceHeadingKey(node.parentTitle) ?? node.parentTitle) ??
+          null
+        : null,
+      parentEntryId: null,
+      orderIndex: node.orderIndex,
+      fragmentIds: node.fragmentIds,
+      sourceBlockIds: node.sourceBlockIds,
+    }));
+  }
+
+  private async buildKnowledgeCompilePlannedNodesWithAi(input: {
+    bookName: string;
+    trustedDocument: TrustedDocumentWithFragments;
+    plans: EntryPlanItem[];
+    existingEntries: EntryPlacementContext[];
+  }) {
+    const result = await this.rewriteGenerationService.generateEntryNodePlan({
+      bookName: input.bookName,
+      trustedDocumentTitle: input.trustedDocument.title,
+      plannedEntries: input.plans,
+      existingEntries: input.existingEntries.map((entry) => ({
+        entryId: entry.id,
+        title:
+          entry.latestApprovedTitleRevision?.title ??
+          entry.titleRevisions[0]?.title ??
+          '',
+        summary: entry.content,
+        parentEntryId: entry.parentEntryId,
+      })),
+      sourceBlocks: input.trustedDocument.sourceBlocks.map((block) => ({
+        id: block.id,
+        blockType: block.blockType,
+        headingPath: this.toStringArray(block.headingPath),
+        summary: block.summary,
+        content: block.content ? block.content.slice(0, 400) : null,
+      })),
+    });
+
+    const nodes: PlannedEntryNode[] = result.nodes.map((node: PlannedEntryNodeCandidate, index) => {
+      const nodeId = `${input.trustedDocument.id}:${index}`;
+      return {
+        nodeId,
+        action: node.action,
+        targetEntryId: node.targetEntryId,
+        title: node.title,
+        summary: node.summary,
+        parentNodeId: null,
+        parentEntryId: null,
+        orderIndex: node.orderIndex,
+        fragmentIds: this.dedupeFragmentIds(
+          node.sourceBlockIds.flatMap((sourceBlockId) =>
+            this.resolveFragmentIdsForSourceBlockId(input.trustedDocument, sourceBlockId),
+          ),
+        ),
+        sourceBlockIds: [...new Set(node.sourceBlockIds)],
+      };
+    });
+
+    const nodeIdByRef = new Map(
+      result.nodes.map((node, index) => [node.nodeRef, nodes[index].nodeId] as const),
+    );
+
+    for (const [index, node] of result.nodes.entries()) {
+      if (node.parentRef) {
+        nodes[index].parentNodeId = nodeIdByRef.get(node.parentRef) ?? null;
+      }
+      if (node.targetEntryId && (node.action === 'update' || node.action === 'reuse')) {
+        nodes[index].parentEntryId = null;
+      }
+    }
+
+    this.repairPlannedNodeHierarchyFromSourceBlocks(input.trustedDocument, nodes);
+
+    return {
+      nodes,
+      meta: result.meta,
+    };
+  }
+
+  private buildSourceHeadingNodesFromSourceBlocks(
+    trustedDocument: TrustedDocumentWithFragments,
+  ): PlannedEntryNode[] {
+    const nodesByPath = new Map<
+      string,
+      PlannedEntryNode & {
+        pathParts: string[];
+        blockOrder: number;
+      }
+    >();
+
+    const fallbackRootPath = [trustedDocument.title];
+
+    for (const block of trustedDocument.sourceBlocks) {
+      const headingPath = this.toStringArray(block.headingPath) ?? [];
+      const pathParts = headingPath.length > 0 ? headingPath : fallbackRootPath;
+      const pathKey = pathParts.join(' > ');
+      const parentPathKey =
+        pathParts.length > 1 ? pathParts.slice(0, -1).join(' > ') : null;
+      const title = pathParts[pathParts.length - 1] ?? trustedDocument.title;
+      const current = nodesByPath.get(pathKey);
+      const fragmentIds = this.resolveFragmentIdsForSourceBlock(trustedDocument, block);
+
+      if (current) {
+        current.sourceBlockIds.push(block.id);
+        current.fragmentIds.push(...fragmentIds);
+        current.blockOrder = Math.min(current.blockOrder, block.orderIndex);
+        continue;
+      }
+
+      nodesByPath.set(pathKey, {
+        nodeId: '',
+        action: 'create',
+        targetEntryId: null,
+        title,
+        summary: `${title}相关内容整理。`,
+        parentNodeId: parentPathKey,
+        parentEntryId: null,
+        orderIndex: 0,
+        fragmentIds: [...fragmentIds],
+        sourceBlockIds: [block.id],
+        pathParts,
+        blockOrder: block.orderIndex,
+      });
+    }
+
+    const orderedNodes = [...nodesByPath.entries()]
+      .sort((left, right) => {
+        const depthDiff = left[1].pathParts.length - right[1].pathParts.length;
+        if (depthDiff !== 0) {
+          return depthDiff;
+        }
+        return left[1].blockOrder - right[1].blockOrder;
+      })
+      .map(([pathKey, node], index) => ({
+        ...node,
+        nodeId: `${trustedDocument.id}:${index}`,
+        parentNodeId: node.parentNodeId ? node.parentNodeId : null,
+        orderIndex: index,
+        fragmentIds: this.dedupeFragmentIds(node.fragmentIds),
+        sourceBlockIds: [...new Set(node.sourceBlockIds)],
+        pathKey,
+      }));
+
+    const nodeIdByPathKey = new Map(
+      orderedNodes.map((node) => [node.pathKey, node.nodeId] as const),
+    );
+
+    return orderedNodes.map((node) => ({
+      nodeId: node.nodeId,
+      action: node.action,
+      targetEntryId: node.targetEntryId,
+      title: node.title,
+      summary: node.summary,
+      parentNodeId: node.parentNodeId ? nodeIdByPathKey.get(node.parentNodeId) ?? null : null,
+      parentEntryId: null,
+      orderIndex: node.orderIndex,
+      fragmentIds: node.fragmentIds,
+      sourceBlockIds: node.sourceBlockIds,
+    }));
+  }
+
+  private resolveSourceBlockIdsForFragmentIds(
+    trustedDocument: TrustedDocumentWithFragments,
+    fragmentIds: string[],
+  ) {
+    const fragmentIdSet = new Set(fragmentIds);
+
+    return trustedDocument.sourceBlocks
+      .filter((block) =>
+        this.resolveFragmentIdsForSourceBlock(trustedDocument, block).some((fragmentId) =>
+          fragmentIdSet.has(fragmentId),
+        ),
+      )
+      .map((block) => block.id);
+  }
+
+  private resolveFragmentIdsForSourceBlockId(
+    trustedDocument: TrustedDocumentWithFragments,
+    sourceBlockId: string,
+  ) {
+    const sourceBlock = trustedDocument.sourceBlocks.find((block) => block.id === sourceBlockId);
+    if (!sourceBlock) {
+      return [];
+    }
+
+    return this.resolveFragmentIdsForSourceBlock(trustedDocument, sourceBlock);
+  }
+
+  private repairPlannedNodeHierarchyFromSourceBlocks(
+    trustedDocument: TrustedDocumentWithFragments,
+    nodes: PlannedEntryNode[],
+  ) {
+    if (nodes.some((node) => node.parentNodeId)) {
+      return;
+    }
+
+    const nodeIdByTitle = new Map(
+      nodes.map((node) => [
+        this.normalizeSourceHeadingKey(node.title) ?? node.title,
+        node.nodeId,
+      ] as const),
+    );
+
+    for (const node of nodes) {
+      const candidateSourceBlocks = trustedDocument.sourceBlocks.filter((block) =>
+        node.sourceBlockIds.includes(block.id),
+      );
+      const headingPath = candidateSourceBlocks
+        .map((block) => this.toStringArray(block.headingPath) ?? [])
+        .find((path) => path.length >= 2);
+
+      if (!headingPath || headingPath.length < 2) {
+        continue;
+      }
+
+      const parentTitle = headingPath[headingPath.length - 2]?.trim();
+      if (!parentTitle) {
+        continue;
+      }
+
+      const parentNodeId =
+        nodeIdByTitle.get(this.normalizeSourceHeadingKey(parentTitle) ?? parentTitle) ?? null;
+
+      if (parentNodeId && parentNodeId !== node.nodeId) {
+        node.parentNodeId = parentNodeId;
+      }
+    }
+  }
+
+  private selectSourceBlocksForPlannedNode(
+    trustedDocument: TrustedDocumentWithFragments,
+    plannedNode: PlannedEntryNode | null,
+    fallbackFragmentIds: string[],
+  ): RewriteSourceBlockInput[] {
+    const selectedSourceBlocks =
+      plannedNode?.sourceBlockIds?.length
+        ? trustedDocument.sourceBlocks.filter((block) =>
+            plannedNode.sourceBlockIds.includes(block.id),
+          )
+        : trustedDocument.sourceBlocks.filter((block) =>
+            this.resolveFragmentIdsForSourceBlock(trustedDocument, block).some((fragmentId) =>
+              fallbackFragmentIds.includes(fragmentId),
+            ),
+          );
+
+    return selectedSourceBlocks.map((block) => ({
+      id: block.id,
+      blockType: block.blockType,
+      headingPath: this.toStringArray(block.headingPath),
+      summary: block.summary,
+      content: block.content,
+    }));
+  }
+
+  private toEntryPlanItem(node: PlannedEntryNode): EntryPlanItem {
+    return {
+      title: node.title,
+      summary: node.summary,
+      fragmentIds: node.fragmentIds,
+      suggestedParentTitle: null,
+    };
+  }
+
   private async generateNewEntryForStrategy(input: {
     bookName: string;
     trustedDocument: TrustedDocumentWithFragments;
     selectedFragments: RelevantFragment[];
+    selectedSourceBlocks?: RewriteSourceBlockInput[];
     planItem: EntryPlanItem;
     knownTitles: string[];
     strategy: RewriteStrategySnapshot;
@@ -1117,6 +1794,7 @@ export class RewriteJobService {
       trustedDocumentTitle: input.trustedDocument.title,
       plannedTitle: input.planItem.title,
       plannedSummary: input.planItem.summary,
+      sourceBlocks: input.selectedSourceBlocks,
       artifacts: this.getTrustedDocumentArtifacts(input.trustedDocument),
       fragments: rewriteFragments,
       existingEntryTitles: input.knownTitles,
@@ -1215,6 +1893,33 @@ export class RewriteJobService {
     return this.prisma.entry.findMany({
       where: {
         id: { in: scope.entryIds },
+        bookId,
+      },
+      include: {
+        latestApprovedTitleRevision: true,
+        paragraphBlocks: {
+          where: { status: ParagraphBlockStatus.ACTIVE },
+          orderBy: { orderIndex: 'asc' },
+          include: {
+            latestApprovedVersion: {
+              include: {
+                evidenceBindings: true,
+              },
+            },
+          },
+        },
+      },
+    });
+  }
+
+  private async loadEntriesByIds(bookId: string, entryIds: string[]) {
+    if (!entryIds.length) {
+      return [];
+    }
+
+    return this.prisma.entry.findMany({
+      where: {
+        id: { in: entryIds },
         bookId,
       },
       include: {
@@ -1365,6 +2070,10 @@ export class RewriteJobService {
       .filter((term) => term.length >= 2);
   }
 
+  private dedupeFragmentIds(fragmentIds: string[]) {
+    return [...new Set(fragmentIds.filter((fragmentId) => fragmentId.trim().length > 0))];
+  }
+
   private getExecutionTrace(payload: Prisma.JsonValue | null): RewriteExecutionTrace {
     const current =
       payload && typeof payload === 'object' && !Array.isArray(payload)
@@ -1408,6 +2117,16 @@ export class RewriteJobService {
       : [];
   }
 
+  private getPlannedEntryNodes(payload: Prisma.JsonValue | null): PlannedTrustedDocumentNodeSet[] {
+    const current =
+      payload && typeof payload === 'object' && !Array.isArray(payload)
+        ? (payload as Record<string, unknown>)
+        : {};
+    return Array.isArray(current.plannedEntryNodes)
+      ? (current.plannedEntryNodes as PlannedTrustedDocumentNodeSet[])
+      : [];
+  }
+
   private async loadExistingEntryContext(bookId: string): Promise<EntryPlacementContext[]> {
     const entries = await this.prisma.entry.findMany({
       where: { bookId },
@@ -1442,13 +2161,22 @@ export class RewriteJobService {
     existingEntries: EntryPlacementContext[];
     usedImageArtifactIds?: Set<string>;
     strategy: RewriteStrategySnapshot;
+    plannedNode?: PlannedEntryNode | null;
+    createdEntryIdsByNodeId?: Map<string, string>;
   }) {
     const sourcePreservingBlocks =
-      input.strategy.contentMode === 'source_preserving' &&
-      input.strategy.structureMode === 'single_entry'
-        ? await this.buildFormattedSourcePreservingSingleEntryBlocks(
-            input.trustedDocument,
-          )
+      input.strategy.contentMode === 'source_preserving'
+        ? input.strategy.structureMode === 'single_entry'
+          ? await this.buildFormattedSourcePreservingSingleEntryBlocks(
+              input.trustedDocument,
+            )
+          : input.strategy.structureMode === 'source_headings'
+            ? await this.buildFormattedSourcePreservingHeadingBlocks(
+                input.trustedDocument,
+                input.candidate,
+                input.plannedNode ?? null,
+              )
+            : null
         : null;
 
     return this.prisma.$transaction(async (tx) => {
@@ -1456,6 +2184,8 @@ export class RewriteJobService {
         candidate: input.candidate,
         trustedDocument: input.trustedDocument,
         existingEntries: input.existingEntries,
+        plannedNode: input.plannedNode ?? null,
+        createdEntryIdsByNodeId: input.createdEntryIdsByNodeId ?? new Map(),
       });
 
       const entry = await tx.entry.create({
@@ -1501,7 +2231,8 @@ export class RewriteJobService {
 
       if (
         input.strategy.contentMode === 'source_preserving' &&
-        input.strategy.structureMode === 'single_entry' &&
+        (input.strategy.structureMode === 'single_entry' ||
+          input.strategy.structureMode === 'source_headings') &&
         sourcePreservingBlocks
       ) {
         const orderedResult = await this.createSourcePreservingSingleEntryBlocks(tx, {
@@ -1760,6 +2491,148 @@ export class RewriteJobService {
     return formattedBlocks;
   }
 
+  private async buildFormattedSourcePreservingHeadingBlocks(
+    trustedDocument: TrustedDocumentWithFragments,
+    candidate: NewEntryRewriteCandidate,
+    plannedNode: PlannedEntryNode | null,
+  ): Promise<SourcePreservingSingleEntryBlock[]> {
+    const renderableArtifacts = new Map(
+      trustedDocument.artifacts
+        .filter((artifact) => artifact.artifactType === 'image')
+        .filter((artifact) => this.isRenderableImageArtifact(artifact))
+        .map((artifact) => [artifact.artifactKey, artifact] as const),
+    );
+    const fragmentMap = new Map(
+      trustedDocument.fragments.map((fragment) => [fragment.id, fragment] as const),
+    );
+
+    const candidateHeadingKey = this.normalizeSourceHeadingKey(candidate.title);
+    const candidateFragmentIds = new Set(
+      candidate.paragraphs.flatMap((paragraph) => paragraph.fragmentIds),
+    );
+
+    const sourceBlockIdSet =
+      plannedNode && plannedNode.sourceBlockIds.length > 0
+        ? new Set(plannedNode.sourceBlockIds)
+        : null;
+
+    const selectedBlocks = trustedDocument.sourceBlocks.filter((block) => {
+      if (sourceBlockIdSet) {
+        return sourceBlockIdSet.has(block.id);
+      }
+
+      const blockHeadingKey = this.normalizeSourceHeadingKey(
+        (this.toStringArray(block.headingPath) ?? []).slice(-1)[0] ?? null,
+      );
+      const headingMatch =
+        Boolean(candidateHeadingKey) &&
+        Boolean(blockHeadingKey) &&
+        blockHeadingKey === candidateHeadingKey;
+      const blockContent = (block.content ?? '').trim();
+      const contentMatch =
+        blockContent.length > 0 &&
+        candidate.paragraphs.some(
+          (paragraph) =>
+            paragraph.content.includes(blockContent.slice(0, Math.min(blockContent.length, 80))) ||
+            blockContent.includes(paragraph.content.slice(0, Math.min(paragraph.content.length, 80))),
+        );
+      const fragmentMatch =
+        this.resolveFragmentIdsForSourceBlock(trustedDocument, block).some((fragmentId) =>
+          candidateFragmentIds.has(fragmentId),
+        );
+
+      return headingMatch || contentMatch || fragmentMatch;
+    });
+
+    const sourceBlocks = (selectedBlocks.length > 0
+      ? selectedBlocks
+      : trustedDocument.sourceBlocks.filter((block) => {
+          if (sourceBlockIdSet) {
+            return sourceBlockIdSet.has(block.id);
+          }
+          const blockHeadingKey = this.normalizeSourceHeadingKey(
+            (this.toStringArray(block.headingPath) ?? []).slice(-1)[0] ?? null,
+          );
+          return Boolean(candidateHeadingKey) && blockHeadingKey === candidateHeadingKey;
+        })
+    ).flatMap<SourcePreservingSingleEntryBlock>((block) => {
+      if (block.blockType === ParagraphBlockType.IMAGE) {
+        const artifactId = (this.toStringArray(block.artifactRefs) ?? [])[0];
+        if (!artifactId) {
+          return [];
+        }
+        const artifact = renderableArtifacts.get(artifactId);
+        if (!artifact) {
+          return [];
+        }
+
+        return [
+          {
+            kind: 'image',
+            content: JSON.stringify({
+              trustedDocumentId: trustedDocument.id,
+              artifactId,
+              alt: artifact.interpretationText ?? artifact.description ?? 'Document image',
+              caption: artifact.interpretationText ?? artifact.description ?? null,
+            }),
+            fragmentIds: this.resolveFragmentIdsForSourceBlock(trustedDocument, block),
+          },
+        ];
+      }
+
+      const content = (block.content ?? '').trim();
+      if (!content) {
+        return [];
+      }
+
+      return [
+        {
+          kind: 'content',
+          content,
+          fragmentIds: this.resolveFragmentIdsForSourceBlock(trustedDocument, block),
+        },
+      ];
+    });
+
+    const formattedResults = await Promise.all(
+      sourceBlocks.map(async (block, index) => {
+        if (block.kind === 'image') {
+          return { index, block };
+        }
+
+        const formatted =
+          await this.rewriteGenerationService.formatSourcePreservingBlockContent({
+            trustedDocumentTitle: trustedDocument.title,
+            content: block.content,
+          });
+
+        if (!formatted.content.trim()) {
+          return null;
+        }
+
+        return {
+          index,
+          block: {
+            ...block,
+            content: formatted.content,
+          },
+        };
+      }),
+    );
+
+    return formattedResults
+      .filter(
+        (
+          item,
+        ): item is {
+          index: number;
+          block: SourcePreservingSingleEntryBlock;
+        } => Boolean(item),
+      )
+      .sort((left, right) => left.index - right.index)
+      .map((item) => item.block);
+  }
+
   private getDebugLog(payload: Prisma.JsonValue | null): RewriteDebugLogEntry[] {
     const current =
       payload && typeof payload === 'object' && !Array.isArray(payload)
@@ -1802,6 +2675,51 @@ export class RewriteJobService {
         .filter((artifact) => this.isRenderableImageArtifact(artifact))
         .map((artifact) => [artifact.artifactKey, artifact] as const),
     );
+
+    if (trustedDocument.sourceBlocks.length > 0) {
+      const sourceBlocks = trustedDocument.sourceBlocks.flatMap<SourcePreservingSingleEntryBlock>((block) => {
+          if (block.blockType === ParagraphBlockType.IMAGE) {
+            const artifactId = (this.toStringArray(block.artifactRefs) ?? [])[0];
+            if (!artifactId) {
+              return [];
+            }
+            const artifact = renderableArtifacts.get(artifactId);
+            if (!artifact) {
+              return [];
+            }
+
+            return [
+              {
+                kind: 'image' as const,
+                content: JSON.stringify({
+                  trustedDocumentId: trustedDocument.id,
+                  artifactId,
+                  alt: artifact.interpretationText ?? artifact.description ?? 'Document image',
+                  caption: artifact.interpretationText ?? artifact.description ?? null,
+                }),
+                fragmentIds: this.resolveFragmentIdsForSourceBlock(trustedDocument, block),
+              },
+            ];
+          }
+
+          const content = block.content?.trim();
+          if (!content) {
+            return [];
+          }
+
+          return [
+            {
+              kind: 'content' as const,
+              content,
+              fragmentIds: this.resolveFragmentIdsForSourceBlock(trustedDocument, block),
+            },
+          ];
+        });
+
+      return sourceBlocks
+        .filter((block) => block.fragmentIds.length > 0);
+    }
+
     const fragmentIdsByHeading = new Map<string, string[]>();
     const fallbackFragmentIds: string[] = [];
 
@@ -1921,6 +2839,38 @@ export class RewriteJobService {
       );
   }
 
+  private resolveFragmentIdsForSourceBlock(
+    trustedDocument: TrustedDocumentWithFragments,
+    block: TrustedDocumentWithFragments['sourceBlocks'][number],
+  ) {
+    const headingPath = this.toStringArray(block.headingPath) ?? [];
+    const blockArtifactRefs = this.toStringArray(block.artifactRefs) ?? [];
+    const blockContent = (block.content ?? '').trim();
+
+    const matched = trustedDocument.fragments
+      .filter((fragment) => {
+        const fragmentHeadingPath = this.toStringArray(fragment.headingPath) ?? [];
+        const fragmentArtifactRefs = this.toStringArray(fragment.artifactRefs) ?? [];
+        const sameHeading =
+          JSON.stringify(fragmentHeadingPath) === JSON.stringify(headingPath);
+        const sameArtifact =
+          blockArtifactRefs.length > 0 &&
+          blockArtifactRefs.some((artifactRef) => fragmentArtifactRefs.includes(artifactRef));
+        const contentOverlap =
+          blockContent.length > 0 &&
+          (blockContent.includes(fragment.content) || fragment.content.includes(blockContent.slice(0, 120)));
+
+        return sameArtifact || (sameHeading && contentOverlap);
+      })
+      .map((fragment) => fragment.id);
+
+    if (matched.length > 0) {
+      return [...new Set(matched)];
+    }
+
+    return trustedDocument.fragments.slice(0, 1).map((fragment) => fragment.id);
+  }
+
   private buildTrustedDocumentArtifactUrl(trustedDocumentId: string, artifactId: string) {
     const port = process.env.PORT ?? '3000';
     return `http://localhost:${port}/api/trusted-documents/${trustedDocumentId}/artifacts/${artifactId}`;
@@ -1957,7 +2907,41 @@ export class RewriteJobService {
     candidate: NewEntryRewriteCandidate;
     trustedDocument: TrustedDocumentWithFragments;
     existingEntries: EntryPlacementContext[];
+    plannedNode: PlannedEntryNode | null;
+    createdEntryIdsByNodeId: Map<string, string>;
   }) {
+    if (input.plannedNode?.parentEntryId) {
+      const siblingOrderIndices = input.existingEntries
+        .filter((entry) => (entry.parentEntryId ?? null) === input.plannedNode!.parentEntryId)
+        .map((entry) => entry.orderIndex);
+
+      return {
+        parentEntryId: input.plannedNode.parentEntryId,
+        orderIndex:
+          siblingOrderIndices.length > 0
+            ? Math.max(...siblingOrderIndices) + 1
+            : input.plannedNode.orderIndex,
+      };
+    }
+
+    if (input.plannedNode?.parentNodeId) {
+      const createdParentEntryId =
+        input.createdEntryIdsByNodeId.get(input.plannedNode.parentNodeId) ?? null;
+      if (createdParentEntryId) {
+        const siblingOrderIndices = input.existingEntries
+          .filter((entry) => (entry.parentEntryId ?? null) === createdParentEntryId)
+          .map((entry) => entry.orderIndex);
+
+        return {
+          parentEntryId: createdParentEntryId,
+          orderIndex:
+            siblingOrderIndices.length > 0
+              ? Math.max(...siblingOrderIndices) + 1
+              : input.plannedNode.orderIndex,
+        };
+      }
+    }
+
     const structuralEntries = input.existingEntries.filter(
       (entry) => entry.entryType === EntryType.FOLDER || entry.entryType === EntryType.SECTION,
     );

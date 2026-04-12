@@ -64,6 +64,26 @@ export function DocumentViewer({ trustedDocumentId }: { trustedDocumentId: strin
     );
   }, [artifacts, document, trustedDocumentId]);
 
+  const displayBlocks = useMemo(() => {
+    if (document?.sourceBlocks?.length) {
+      return document.sourceBlocks.map((block) => ({
+        id: block.id,
+        content: block.content ?? '',
+        headingPath: block.headingPath,
+        locatorRef: block.locatorRef,
+        blockType: block.blockType,
+      }));
+    }
+
+    return (document?.fragments ?? []).map((fragment) => ({
+      id: fragment.id,
+      content: fragment.content,
+      headingPath: fragment.headingPath,
+      locatorRef: fragment.locatorRef,
+      blockType: 'CONTENT',
+    }));
+  }, [document]);
+
   useEffect(() => {
     if (!document || !selectedFragmentId || !normalizedContentRef.current) {
       return;
@@ -171,7 +191,7 @@ export function DocumentViewer({ trustedDocumentId }: { trustedDocumentId: strin
           <aside className="rounded-2xl border border-slate-200 bg-slate-50 p-6 shadow-sm">
             <div className="text-sm font-semibold text-slate-900">Source fragments</div>
             <div className="mt-4 space-y-3">
-              {document.fragments.map((fragment, index) => (
+              {displayBlocks.map((fragment, index) => (
                 <div
                   key={fragment.id}
                   className={`rounded-xl border p-4 ${
@@ -182,7 +202,7 @@ export function DocumentViewer({ trustedDocumentId }: { trustedDocumentId: strin
                 >
                   <div className="flex items-center justify-between gap-3">
                     <div className="text-sm font-medium text-slate-900">
-                      Fragment {index + 1}
+                      Block {index + 1}
                     </div>
                     <div className="text-xs text-slate-500">
                       {fragment.locatorRef ?? 'no locator'}

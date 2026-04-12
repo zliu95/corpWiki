@@ -1,98 +1,98 @@
 # corpWiki
 
-[中文](./README.md) | [English](./README.en.md)
+[English](./README.md) | [中文](./README.zh-CN.md)
 
-`corpWiki` 是一个面向企业知识治理的 AI-native knowledge compiler。
+`corpWiki` is an AI-native knowledge compiler for enterprise knowledge governance.
 
-它不是把文档直接喂给模型、再返回一个答案的传统 RAG 壳子，而是试图把零散资料整理成一套可阅读、可审核、可追溯、可复用的企业知识系统。
+It is not a thin RAG wrapper that feeds documents into a model and returns answers. It is an attempt to turn scattered materials into a knowledge system that is readable, reviewable, traceable, and reusable.
 
-一句话解释:
+One-line description:
 
-> 这不是一个更会聊天的知识库，而是一套把企业资料整理成知识资产的系统。
+> This is not a more talkative knowledge base. It is a system for turning company materials into knowledge assets.
 
-## 为什么做这个项目
+## Why This Project Exists
 
-这个项目最初来自一个很具体的问题: 企业到底该怎么用 AI 做知识库。
+This project started from a practical question: how should a company actually use AI to build a knowledge base?
 
-我在和业务团队交流时发现，常见 AI 知识库通常有两个问题:
+In conversations with business teams, I kept seeing two recurring problems with common AI knowledge-base products:
 
-- 它主要是给 AI 用的，不是给人读的
-- 原始资料即便能看，也往往零散、跳跃、不成体系
+- They are mainly built for AI, not for human reading
+- Even when the source materials are accessible, they are often fragmented, jumpy, and unsystematic
 
-`corpWiki` 想解决的是另一层问题:
+`corpWiki` tries to solve a different layer of the problem:
 
-- 先把原始资料整理成适合阅读的系统化知识
-- 再把这套高质量知识提供给 AI 检索、问答和 Agent 使用
-- 同时保留审核、版本和出处追溯能力
+- First, turn raw materials into structured knowledge that people can actually read
+- Then use that higher-quality knowledge as the foundation for AI retrieval, question answering, and agents
+- Preserve review flows, versioning, and evidence tracing along the way
 
-## 核心思路
+## Core Idea
 
-`corpWiki` 的主线不是“让模型直接回答”，而是“先治理知识，再使用知识”。
+The main thread of `corpWiki` is not "let the model answer directly", but "govern knowledge first, then use knowledge".
 
-系统中的资料大致会经过这条链路:
+Materials in the system roughly go through this pipeline:
 
-1. 上传原始资料
-2. 创建并审核 `trusted document`
-3. 对可信文档做解析、标准化、切片和索引
-4. 由 AI 生成词条、段落或结构调整的候选稿
-5. 人工审核后发布到 Reader
-6. 以已发布内容为基础提供搜索、问答和 MCP 工具能力
+1. Upload raw materials
+2. Create and review a `trusted document`
+3. Parse, normalize, chunk, and index approved source materials
+4. Let AI generate draft entries, paragraphs, or structure adjustments
+5. Publish content to the Reader only after human review
+6. Expose search, QA, and MCP capabilities on top of published content
 
-这里有几个关键原则:
+Key principles:
 
-- AI 只能生成候选内容，不能直接发布正式内容
-- 每一段正式内容都尽量能追溯到原始证据
-- 知识既要能给人连续阅读，也要能给 AI 稳定调用
+- AI can generate candidates, but it cannot publish official content directly
+- Every published paragraph should be traceable to source evidence whenever possible
+- Knowledge should be readable for humans and stable enough for AI consumption
 
-## 当前能力
+## Current Capabilities
 
-- Reader: 按“书 / 词条 / 段落”阅读知识内容
-- Admin: 上传资料、创建可信文档、跑分析任务、触发重写、进入审核队列
-- Evidence tracing: 段落可展开出处，查看对应文档片段
-- Search: 基于向量检索可信文档片段
-- QA: 基于已审批知识内容进行问答
-- MCP: 将已发布知识库暴露为可调用工具
+- Reader: read knowledge content as books, entries, and paragraphs
+- Admin: upload materials, create trusted documents, run analysis jobs, trigger rewrites, and review pending items
+- Evidence tracing: expand a paragraph and inspect its supporting fragments
+- Search: semantic retrieval over trusted document fragments
+- QA: question answering over approved knowledge content
+- MCP: expose published knowledge bases as callable tools
 
-## 仓库结构
+## Repository Layout
 
-当前仓库按单仓库方式维护，主应用是 `backend` 和 `wikibook`:
+The project is currently maintained as a single repository. The main applications are `backend` and `wikibook`:
 
 ```txt
 corpWiki/
 ├── backend/    # NestJS API, job queue, Prisma, search, review, MCP
 ├── wikibook/   # Next.js reader/admin UI
-└── docs/       # 设计文档、文章草稿
+└── docs/       # design notes and article drafts
 ```
 
-如果你是第一次看这个项目，建议优先关注:
+If you are exploring the project for the first time, start here:
 
 - [backend](./backend)
 - [wikibook](./wikibook)
 - [docs/knowledge-compiler-architecture.md](./docs/knowledge-compiler-architecture.md)
 
-## 技术栈
+## Tech Stack
 
 - Frontend: Next.js, React, TypeScript
 - Backend: NestJS, Prisma
 - Database: PostgreSQL + `pgvector`
 - Queue: Redis + BullMQ
-- Model integration: OpenAI-compatible generation / embeddings, with fallback paths
+- Model integration: OpenAI-compatible generation and embeddings, with fallback paths
 
-## 本地运行
+## Local Development
 
-### 1. 启动后端依赖
+### 1. Start backend dependencies
 
 ```bash
 cd backend
 docker compose up -d
 ```
 
-这会启动:
+This starts:
 
 - PostgreSQL
 - Redis
 
-### 2. 配置后端环境变量
+### 2. Configure backend environment variables
 
 ```bash
 cd backend
@@ -103,13 +103,13 @@ npm run db:init
 npm run start:dev
 ```
 
-默认 API 地址:
+Default API endpoint:
 
 ```txt
 http://localhost:3000/api
 ```
 
-### 3. 启动前端
+### 3. Start the frontend
 
 ```bash
 cd wikibook
@@ -118,66 +118,66 @@ npm install
 npm run dev
 ```
 
-默认地址:
+Default URLs:
 
 - Reader: `http://localhost:3002`
 - Admin: `http://localhost:3002/admin`
 
-## 项目状态
+## Project Status
 
-项目仍在持续迭代中。
+The project is still evolving quickly.
 
-这意味着两件事:
+That means two things:
 
-- 仓库中的实际实现，可能和某篇介绍文章中的阶段性描述并不完全一致
-- 某些模块可能已经超出了项目最初“做一个企业知识库”的范围，逐渐向更完整的 knowledge compiler 演进
+- The implementation in the repository may not exactly match a snapshot described in an article
+- Some modules have already grown beyond the project's original scope of "building an enterprise knowledge base" and are moving toward a fuller knowledge-compiler architecture
 
-如果你看到设计、命名或能力边界有些“长出来”的痕迹，这通常不是偶然，而是项目还在快速生长。
+If you notice some boundaries, names, or modules that feel like they have "grown out" of the initial plan, that is usually intentional. The project is still expanding.
 
-## 写作与构建背景
+## Writing and Build Context
 
-这个项目也是一组“和 AI 一起构建产品”的实践样本。
+This project is also part of a broader experiment in building products together with AI.
 
-我会陆续写一些相关内容，记录它从一个具体问题出发，如何一步步变成一个可运行系统。如果你对构建过程感兴趣，可以从这篇文章开始:
+I plan to keep writing about how it grew from a specific question into a working system. If you want the narrative background, start here:
 
-- [《我用AI做了个图书馆》](./docs/wo-yong-ai-zuo-le-ge-tu-shu-guan.md)
+- [I Built a Library with AI](./docs/wo-yong-ai-zuo-le-ge-tu-shu-guan.md)
 
-如果你对我和 AI 的协作过程感兴趣，也欢迎交流。我可以整理并分享 `vibe coding` 过程中较关键的信息片段、思路变化和核心决策。
+If you are interested in the collaboration process between me and AI, feel free to reach out. I can share selected `vibe coding` fragments, major decision points, and the main evolution of the build process.
 
-## 适合谁
+## Who This Is For
 
-这个项目更适合这些场景:
+This project is a better fit for:
 
-- 知识密集型业务团队
-- 有培训和知识沉淀需求的企业
-- 对来源、审核和内容可信度比较敏感的团队
-- 想给 AI Agent 提供更高质量知识底座的人
+- knowledge-intensive teams
+- companies that care about onboarding and knowledge retention
+- teams that are sensitive to source quality, review, and content trustworthiness
+- people who want to provide better knowledge foundations for AI agents
 
-## 现在它不是什么
+## What It Is Not
 
-为了避免误解，也可以直接说清楚:
+To avoid confusion:
 
-- 它不是一个“上传 PDF 就结束”的轻量工具
-- 它不是一个纯聊天型知识助手
-- 它不是一个只做向量检索封装的 RAG demo
+- It is not a lightweight "upload a PDF and you're done" tool
+- It is not a chat-first knowledge assistant
+- It is not a simple RAG demo with vector search on top
 
-它更像一套知识编辑、审核、发布和调用的基础设施。
+It is closer to infrastructure for editing, reviewing, publishing, and serving knowledge.
 
-## 后续方向
+## Near-Term Direction
 
-- 更顺滑的文档入馆和审核流程
-- 更稳定的结构规划与改写质量
-- 更强的多模态资料处理能力
-- 更清晰的 Agent / MCP 接入方式
-- 更明确的开源边界和部署体验
+- smoother ingestion and review workflows
+- better structure planning and rewrite quality
+- stronger multimodal material handling
+- clearer Agent / MCP integration
+- cleaner open-source boundaries and deployment experience
 
 ## Roadmap
 
-当前项目已经能跑通核心链路，但距离一个更完整的开源产品还有一些关键能力需要补上。
+The core pipeline already works, but several important capabilities still need to be built before this becomes a more complete open-source product.
 
-- 用户登录与权限管理
-- 原始文档接入 OSS 或 S3 等对象存储
-- 原始文档的在线阅读功能
-- 更完整的知识库访问控制与分享机制
-- 更顺手的原文定位、出处跳转和审校体验
-- 更稳定的多模态资料接入流程，包括音频、视频和附件类内容
+- user login and permission management
+- OSS or S3 integration for source-document storage
+- online reading for source documents
+- fuller access control and sharing mechanisms for knowledge bases
+- better source-location jumps, evidence navigation, and review ergonomics
+- more stable multimodal ingestion flows, including audio, video, and attachment-heavy content

@@ -98,6 +98,20 @@ export function JobsPage() {
                   drafting?: Array<{ provider?: string | null; model?: string | null; usedFallback?: boolean; fallbackReason?: string | null; paragraphCount?: number; kind?: string; entryTitle?: string }>;
                   imageDrafting?: Array<{ entryTitle?: string; imageBlockCount?: number }>;
                 };
+                const plannedEntryNodes = Array.isArray(job.payload?.plannedEntryNodes)
+                  ? (job.payload?.plannedEntryNodes as Array<{
+                      trustedDocumentId: string;
+                      nodes: Array<{
+                        nodeId: string;
+                        action: string;
+                        targetEntryId?: string | null;
+                        title: string;
+                        parentNodeId?: string | null;
+                        orderIndex: number;
+                        sourceBlockIds?: string[];
+                      }>;
+                    }>)
+                  : [];
                 const phase = typeof job.payload?.phase === 'string' ? job.payload.phase : null;
                 const operation =
                   typeof job.payload?.operation === 'string'
@@ -148,10 +162,10 @@ export function JobsPage() {
                                 : ['No planning trace']
                             }
                           />
-                          <TracePanel
-                            title="Drafting"
-                            lines={
-                              drafting.length
+                        <TracePanel
+                          title="Drafting"
+                          lines={
+                            drafting.length
                                 ? drafting.map(
                                     (item) =>
                                       `${item.entryTitle ?? item.kind ?? 'draft'} · ${item.provider ?? 'unknown'} / ${item.model ?? 'n/a'} · ${item.paragraphCount ?? 0} blocks${item.usedFallback ? ` · fallback: ${item.fallbackReason ?? 'unknown'}` : ''}`,
@@ -171,6 +185,41 @@ export function JobsPage() {
                           }
                           className="mt-3"
                         />
+                        <div className="mt-3 overflow-hidden rounded-xl border border-slate-200 bg-white">
+                          <div className="border-b border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700">
+                            Planned Nodes
+                          </div>
+                          {plannedEntryNodes.length ? (
+                            <div className="overflow-x-auto">
+                              <table className="min-w-full divide-y divide-slate-200 text-xs">
+                                <thead className="bg-slate-50 text-slate-500">
+                                  <tr>
+                                    <th className="px-3 py-2 text-left">Title</th>
+                                    <th className="px-3 py-2 text-left">Action</th>
+                                    <th className="px-3 py-2 text-left">Parent</th>
+                                    <th className="px-3 py-2 text-left">Target</th>
+                                    <th className="px-3 py-2 text-left">Blocks</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-100">
+                                  {plannedEntryNodes.flatMap((group) =>
+                                    group.nodes.map((node) => (
+                                      <tr key={`${group.trustedDocumentId}:${node.nodeId}`}>
+                                        <td className="px-3 py-2 text-slate-700">{node.title}</td>
+                                        <td className="px-3 py-2 text-slate-600">{node.action}</td>
+                                        <td className="px-3 py-2 text-slate-600">{node.parentNodeId ?? '-'}</td>
+                                        <td className="px-3 py-2 text-slate-600">{node.targetEntryId ?? '-'}</td>
+                                        <td className="px-3 py-2 text-slate-600">{node.sourceBlockIds?.length ?? 0}</td>
+                                      </tr>
+                                    )),
+                                  )}
+                                </tbody>
+                              </table>
+                            </div>
+                          ) : (
+                            <div className="px-4 py-3 text-xs text-slate-500">No planned nodes.</div>
+                          )}
+                        </div>
                         {job.error ? <ErrorPanel error={job.error} /> : null}
                         </td>
                       </tr>

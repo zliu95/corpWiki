@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import {
   FragmentType,
   JobStatus,
+  ParagraphBlockType,
   Prisma,
   SourceAssetStatus,
   TrustedDocumentStatus,
@@ -186,6 +187,12 @@ export class AnalysisJobService {
             },
           });
 
+          await tx.trustedDocumentSourceBlock.deleteMany({
+            where: {
+              trustedDocumentId: trustedDocument.id,
+            },
+          });
+
           const createdFragments: Array<{ id: string }> = [];
           if (parsed.fragments.length > 0) {
             for (const [index, fragment] of parsed.fragments.entries()) {
@@ -205,6 +212,27 @@ export class AnalysisJobService {
                 select: { id: true },
               });
               createdFragments.push(createdFragment);
+            }
+          }
+
+          if (parsed.sourceBlocks.length > 0) {
+            for (const [index, sourceBlock] of parsed.sourceBlocks.entries()) {
+              await tx.trustedDocumentSourceBlock.create({
+                data: {
+                  trustedDocumentId: trustedDocument.id,
+                  orderIndex: index,
+                  blockType: this.toSourceBlockType(sourceBlock.blockType),
+                  contentFormat: sourceBlock.contentFormat,
+                  content: sourceBlock.content,
+                  summary: sourceBlock.summary,
+                  headingPath: sourceBlock.headingPath,
+                  locatorRef: sourceBlock.locatorRef,
+                  artifactRefs: sourceBlock.artifactRefs,
+                  locator: sourceBlock.locator,
+                  tokenCount: sourceBlock.tokenCount,
+                  metadataJson: sourceBlock.metadata as Prisma.InputJsonValue | undefined,
+                },
+              });
             }
           }
 
@@ -399,6 +427,21 @@ export class AnalysisJobService {
       SET "embedding" = ${vectorLiteral}::vector
       WHERE "id" = ${fragmentId}::uuid
     `;
+  }
+
+  private toSourceBlockType(
+    blockType: 'content' | 'image' | 'table' | 'audio' | 'video',
+  ): ParagraphBlockType {
+    switch (blockType) {
+      case 'image':
+        return ParagraphBlockType.IMAGE;
+      case 'audio':
+        return ParagraphBlockType.AUDIO;
+      case 'video':
+        return ParagraphBlockType.VIDEO;
+      default:
+        return ParagraphBlockType.CONTENT;
+    }
   }
 
   private async remapEvidenceSetFragmentsForTrustedDocument(

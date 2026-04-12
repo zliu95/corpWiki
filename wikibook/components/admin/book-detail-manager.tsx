@@ -1269,14 +1269,14 @@ export function BookDetailManager({
 
       {showUnlinkDialog && unlinkTargetDocumentId ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-6">
-          <div className="w-full max-w-xl rounded-2xl bg-white shadow-2xl">
+          <div className="flex max-h-[85vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
             <div className="border-b border-slate-200 px-6 py-4">
               <div className="text-lg font-semibold text-slate-900">Remove Document from Book</div>
               <div className="mt-1 text-sm text-slate-500">
                 解除绑定后，会同步清理这本书中仅依赖该文档生成的内容。
               </div>
             </div>
-            <div className="space-y-3 px-6 py-5 text-sm text-slate-600">
+            <div className="space-y-3 overflow-y-auto px-6 py-5 text-sm text-slate-600">
               <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-amber-800">
                 <div className="font-medium">将执行以下操作：</div>
                 <ul className="mt-2 list-disc space-y-1 pl-5">
@@ -1312,7 +1312,7 @@ export function BookDetailManager({
                         </div>
                       </div>
                     </div>
-                    <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+                    <div className="max-h-72 overflow-auto rounded-xl border border-slate-200 bg-white">
                       <table className="min-w-full divide-y divide-slate-200 text-sm">
                         <thead className="bg-slate-50 text-xs uppercase tracking-[0.12em] text-slate-500">
                           <tr>
